@@ -62,6 +62,8 @@ function createMockEnvironment(initialStorage = {}) {
 
   const scrollingElement = { scrollTop: 0, scrollHeight: 2000, clientHeight: 800 };
 
+  const documentListeners = new Map();
+
   const mockWindow = {
     WebSocket: MockNativeWebSocket,
     navigator: { language: 'ja-JP' },
@@ -99,9 +101,13 @@ function createMockEnvironment(initialStorage = {}) {
     },
     document: {
       readyState: 'loading',
+      visibilityState: 'visible',
       scrollingElement,
       documentElement: scrollingElement,
-      addEventListener() {},
+      addEventListener(type, fn) {
+        if (!documentListeners.has(type)) documentListeners.set(type, []);
+        documentListeners.get(type).push(fn);
+      },
     },
   };
 
@@ -136,6 +142,10 @@ function createMockEnvironment(initialStorage = {}) {
     getReloadCount: () => reloadCount,
     dispatchWindowEvent(type, eventObj) {
       const list = (windowListeners.get(type) || []).slice();
+      for (const fn of list) fn(eventObj);
+    },
+    dispatchDocumentEvent(type, eventObj) {
+      const list = (documentListeners.get(type) || []).slice();
       for (const fn of list) fn(eventObj);
     },
   };
@@ -450,4 +460,148 @@ test('only timeline notes list fades softly (never whole main/page), flushes at 
   await new Promise((r) => setTimeout(r, 260));
   assert.equal(mockNotesList.style.opacity, '');
   assert.equal(mockNotesList.style.transition, '');
+});
+
+test('tab blur mid-pull resets pullIntercepted so pointer events are never stuck blocked', () => {
+  const env = createMockEnvironment();
+  const target = { nodeType: 1, closest: () => null, parentElement: null };
+
+  // Start downward pull at top
+  env.dispatchWindowEvent('touchstart', {
+    target,
+    touches: [{ clientX: 100, clientY: 100 }],
+  });
+  env.dispatchWindowEvent('touchmove', {
+    target,
+    touches: [{ clientX: 100, clientY: 140 }],
+    cancelable: true,
+    preventDefault() {},
+    stopImmediatePropagation() {},
+    stopPropagation() {},
+  });
+
+  // Switch away from tab without touchend firing
+  env.dispatchWindowEvent('blur', {});
+
+  // Returning to tab: pointermove / pointerup MUST NOT be blocked
+  let pointerBlocked = false;
+  env.dispatchWindowEvent('pointermove', {
+    stopImmediatePropagation() { pointerBlocked = true; },
+    stopPropagation() { pointerBlocked = true; },
+  });
+  env.dispatchWindowEvent('pointerup', {
+    stopImmediatePropagation() { pointerBlocked = true; },
+    stopPropagation() { pointerBlocked = true; },
+  });
+  assert.equal(pointerBlocked, false, 'pointer events must not stay blocked after tab switch');
+});
+
+test('closed WebSockets left behind after backgrounding tab are automatically pruned', () => {
+  const env = createMockEnvironment();
+  const ws = new env.window.WebSocket('wss://misskey.io/streaming?i=tok');
+  ws.send(JSON.stringify({ type: 'connect', body: { channel: 'homeTimeline', id: '30' } }));
+  ws._emitFromServer({ type: 'channel', body: { id: '30', type: 'note', body: { id: 'n30' } } });
+  assert.equal(env.api.getState().connectedSockets, 1);
+  assert.equal(env.api.getState().pendingCount, 1);
+
+  // Simulate silent socket death while tab was sleeping (readyState = CLOSED = 3, no close event)
+  ws.readyState = 3;
+  assert.equal(env.api.getState().pendingCount, 0);
+  assert.equal(env.api.getState().connectedSockets, 0);
+});
+
+test('cross-tab storage event syncs settings and flushes buffer when disabled in another tab', () => {
+  const env = createMockEnvironment();
+  const ws = new env.window.WebSocket('wss://misskey.io/streaming?i=tok');
+  const received = [];
+  ws.addEventListener('message', (e) => received.push(JSON.parse(e.data)));
+
+  ws.send(JSON.stringify({ type: 'connect', body: { channel: 'localTimeline', id: '40' } }));
+  ws._emitFromServer({ type: 'channel', body: { id: '40', type: 'note', body: { id: 'n40' } } });
+  assert.equal(received.length, 0);
+
+  // Another misskey.io tab updates localStorage to disable manual mode
+  env.storageMap.set(
+    'misskey_manual_reload_settings_v1',
+    JSON.stringify({ enabled: false, sensitivity: 'high' })
+  );
+  env.dispatchWindowEvent('storage', { key: 'misskey_manual_reload_settings_v1' });
+
+  assert.equal(env.api.getState().settings.enabled, false);
+  assert.equal(env.api.getState().settings.sensitivity, 'high');
+  assert.equal(received.length, 1, 'buffered note flushed when disabled from another tab');
+});
+
+test('tab hidden mid-fade immediately flushes notes and restores timeline opacity', () => {
+  const env = createMockEnvironment();
+  const mockNotesList = {
+    tagName: 'DIV',
+    style: { opacity: '', transition: '' },
+    parentElement: { tagName: 'MAIN' },
+    querySelectorAll: (sel) => (sel === 'article' ? [{}, {}] : []),
+  };
+  const mockArticle = { tagName: 'ARTICLE', parentElement: mockNotesList };
+  env.window.document.querySelectorAll = (sel) =>
+    sel.includes('article') ? [mockArticle] : [];
+
+  const ws = new env.window.WebSocket('wss://misskey.io/streaming?i=tok');
+  const received = [];
+  ws.addEventListener('message', (e) => received.push(JSON.parse(e.data)));
+
+  ws.send(JSON.stringify({ type: 'connect', body: { channel: 'homeTimeline', id: '50' } }));
+  ws._emitFromServer({ type: 'channel', body: { id: '50', type: 'note', body: { id: 'n50' } } });
+
+  env.api.triggerRefresh();
+  assert.equal(mockNotesList.style.opacity, '0.15');
+
+  // User immediately switches browser tab while fade is in progress
+  env.window.document.visibilityState = 'hidden';
+  env.dispatchDocumentEvent('visibilitychange', {});
+
+  assert.equal(mockNotesList.style.opacity, '', 'opacity restored immediately on tab hide');
+  assert.equal(received.length, 1, 'pending note still flushed cleanly on tab hide');
+});
+
+test('findTimelineElement skips hidden inactive tab DOM and fades only visible tab timeline', () => {
+  const env = createMockEnvironment();
+  const hiddenList = {
+    tagName: 'DIV',
+    style: { opacity: '', transition: '' },
+    parentElement: { tagName: 'MAIN' },
+    getBoundingClientRect: () => ({ width: 0, height: 0 }),
+    querySelectorAll: (sel) => (sel === 'article' ? [{}, {}] : []),
+  };
+  const hiddenArticle = {
+    tagName: 'ARTICLE',
+    parentElement: hiddenList,
+    getBoundingClientRect: () => ({ width: 0, height: 0 }),
+  };
+
+  const visibleList = {
+    tagName: 'DIV',
+    style: { opacity: '', transition: '' },
+    parentElement: { tagName: 'MAIN' },
+    getBoundingClientRect: () => ({ width: 600, height: 1200 }),
+    querySelectorAll: (sel) => (sel === 'article' ? [{}, {}] : []),
+  };
+  const visibleArticle = {
+    tagName: 'ARTICLE',
+    parentElement: visibleList,
+    getBoundingClientRect: () => ({ width: 600, height: 120 }),
+  };
+
+  env.window.document.querySelectorAll = (sel) =>
+    sel.includes('article') ? [hiddenArticle, visibleArticle] : [];
+
+  const ws = new env.window.WebSocket('wss://misskey.io/streaming?i=tok');
+  ws.send(JSON.stringify({ type: 'connect', body: { channel: 'homeTimeline', id: '60' } }));
+  ws._emitFromServer({ type: 'channel', body: { id: '60', type: 'note', body: { id: 'n60' } } });
+
+  env.api.triggerRefresh();
+  assert.equal(hiddenList.style.opacity, '', 'hidden inactive tab must not be touched');
+  assert.equal(visibleList.style.opacity, '0.15', 'visible active tab timeline fades softly');
+
+  // Clean up timer
+  env.window.document.visibilityState = 'hidden';
+  env.dispatchDocumentEvent('visibilitychange', {});
 });

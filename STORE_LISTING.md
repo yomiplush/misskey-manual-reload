@@ -5,7 +5,7 @@ Chrome Web ストアのデベロッパーダッシュボードへ提出する際
 ---
 
 ## 1. Upload Package
-- Release の **`misskey-manual-reload-chrome-v1.3.0.zip`** をアップロードしてください（ルートに `manifest.json`、`_locales/en`, `_locales/ja`, `icons/icon{16,32,48,128}.png` が含まれています）。
+- Release の **`misskey-manual-reload-chrome-v*.zip`**（最新版）をアップロードしてください（ルートに `manifest.json`、`_locales/en`, `_locales/ja`, `icons/icon{16,32,48,128}.png` が含まれています）。
 
 ## 2. Privacy Practices（プライバシーに関する取り組み）
 

@@ -2,7 +2,7 @@
 // @name         Misskey Manual Reload
 // @name:ja      Misskey 手動更新 (リアルタイム更新停止)
 // @namespace    https://github.com/yomiplush/misskey-manual-reload
-// @version      1.3.0
+// @version      1.3.1
 // @description  Stop real-time timeline updates on Misskey.io and refresh manually via swipe/pull, drag, or scroll. Accessibility tool for neurodivergent users.
 // @description:ja misskey.io のリアルタイム更新を止め、スワイプ・ドラッグ・スクロールで手動更新するアクセシビリティスクリプト（iOS Userscripts / Android Firefox Tampermonkey 対応）
 // @author       YomiPlush
@@ -261,7 +261,22 @@
     return { hold: false, channelId: null };
   }
 
+  function pruneClosedSockets() {
+    let pruned = false;
+    for (const sock of activeSockets) {
+      // WebSocket.CLOSING === 2, WebSocket.CLOSED === 3
+      if (sock.readyState === 2 || sock.readyState === 3) {
+        activeSockets.delete(sock);
+        sock._mmrBuffer = [];
+        sock._mmrOverflowed = false;
+        pruned = true;
+      }
+    }
+    return pruned;
+  }
+
   function getTotalPendingCount() {
+    pruneClosedSockets();
     let total = 0;
     for (const sock of activeSockets) {
       total += sock._mmrBuffer.length;
@@ -270,6 +285,7 @@
   }
 
   function hasAnyOverflow() {
+    pruneClosedSockets();
     for (const sock of activeSockets) {
       if (sock._mmrOverflowed) return true;
     }
@@ -438,11 +454,21 @@
   let lastEmptyRefreshAt = 0;
   let toastTimer = null;
   let isFadeTransitioning = false;
+  let activeFadeCleanup = null;
   let refreshCooldownUntil = 0;
 
   const FADE_OUT_MS = 130;
   const FADE_IN_MS = 200;
   const FADE_MIN_OPACITY = '0.15';
+
+  function cleanupFade() {
+    if (typeof activeFadeCleanup === 'function') {
+      const fn = activeFadeCleanup;
+      activeFadeCleanup = null;
+      fn();
+    }
+    isFadeTransitioning = false;
+  }
 
   function prefersReducedMotion() {
     try {
@@ -461,20 +487,38 @@
     return tag === 'MAIN' || tag === 'BODY' || tag === 'HTML' || el.id === 'misskey_app';
   }
 
+  function isElementVisible(el) {
+    if (!el) return false;
+    if (el.isConnected === false) return false;
+    if (typeof el.getBoundingClientRect === 'function') {
+      const rect = el.getBoundingClientRect();
+      if (rect && rect.width === 0 && rect.height === 0) return false;
+    }
+    return true;
+  }
+
   function findTimelineElement() {
     const doc = pageWindow.document;
     if (!doc) return null;
 
-    if (typeof doc.querySelector === 'function') {
+    if (typeof doc.querySelectorAll === 'function') {
+      const feeds = doc.querySelectorAll('[role="feed"]');
+      for (let i = 0; i < feeds.length; i++) {
+        if (!isWholePageContainer(feeds[i]) && isElementVisible(feeds[i])) {
+          return feeds[i];
+        }
+      }
+    } else if (typeof doc.querySelector === 'function') {
       const feed = doc.querySelector('[role="feed"]');
-      if (feed && !isWholePageContainer(feed)) return feed;
+      if (feed && !isWholePageContainer(feed) && isElementVisible(feed)) return feed;
     }
 
-    // Locate only the notes list wrapper containing <article> items (never header/tabs/main/page)
+    // Locate only the VISIBLE notes list wrapper containing <article> items (never hidden tabs or main/page)
     if (typeof doc.querySelectorAll === 'function') {
       const articles = doc.querySelectorAll('main article, article');
-      if (articles && articles.length > 0) {
-        const first = articles[0];
+      for (let i = 0; i < articles.length; i++) {
+        const first = articles[i];
+        if (!isElementVisible(first)) continue;
         let parent = first.parentElement;
         let hops = 0;
         while (parent && hops < 3 && !isWholePageContainer(parent)) {
@@ -482,13 +526,13 @@
             typeof parent.querySelectorAll === 'function'
               ? parent.querySelectorAll('article').length
               : 0;
-          if (count >= 2) {
+          if (count >= 2 && isElementVisible(parent)) {
             return parent;
           }
           parent = parent.parentElement;
           hops++;
         }
-        if (first.parentElement && !isWholePageContainer(first.parentElement)) {
+        if (first.parentElement && !isWholePageContainer(first.parentElement) && isElementVisible(first.parentElement)) {
           return first.parentElement;
         }
       }
@@ -507,28 +551,55 @@
     isFadeTransitioning = true;
     const prevTransition = el.style.transition;
     const prevOpacity = el.style.opacity;
+    let fadeOutTimer = null;
+    let fadeInTimer = null;
+    let midpointRan = false;
+
+    const restoreStyles = () => {
+      if (fadeOutTimer) pageWindow.clearTimeout(fadeOutTimer);
+      if (fadeInTimer) pageWindow.clearTimeout(fadeInTimer);
+      fadeOutTimer = null;
+      fadeInTimer = null;
+      if (el && el.style) {
+        el.style.transition = prevTransition;
+        el.style.opacity = prevOpacity;
+      }
+      isFadeTransitioning = false;
+      activeFadeCleanup = null;
+    };
+
+    activeFadeCleanup = () => {
+      if (!midpointRan) {
+        midpointRan = true;
+        try { onMidpoint(); } catch {}
+      }
+      restoreStyles();
+    };
 
     el.style.transition = `opacity ${FADE_OUT_MS}ms ease-out`;
     el.style.opacity = FADE_MIN_OPACITY;
 
-    pageWindow.setTimeout(() => {
-      try {
-        onMidpoint();
-      } finally {
-        const fadeIn = () => {
-          el.style.transition = `opacity ${FADE_IN_MS}ms ease-in`;
-          el.style.opacity = prevOpacity || '1';
-          pageWindow.setTimeout(() => {
-            el.style.transition = prevTransition;
-            el.style.opacity = prevOpacity;
-            isFadeTransitioning = false;
-          }, FADE_IN_MS + 20);
-        };
-        if (typeof pageWindow.requestAnimationFrame === 'function') {
-          pageWindow.requestAnimationFrame(fadeIn);
-        } else {
-          pageWindow.setTimeout(fadeIn, 16);
-        }
+    fadeOutTimer = pageWindow.setTimeout(() => {
+      fadeOutTimer = null;
+      if (!midpointRan) {
+        midpointRan = true;
+        try {
+          onMidpoint();
+        } catch {}
+      }
+      if (!isFadeTransitioning) return;
+      const fadeIn = () => {
+        if (!isFadeTransitioning) return;
+        el.style.transition = `opacity ${FADE_IN_MS}ms ease-in`;
+        el.style.opacity = prevOpacity || '1';
+        fadeInTimer = pageWindow.setTimeout(() => {
+          restoreStyles();
+        }, FADE_IN_MS + 20);
+      };
+      if (typeof pageWindow.requestAnimationFrame === 'function') {
+        pageWindow.requestAnimationFrame(fadeIn);
+      } else {
+        fadeInTimer = pageWindow.setTimeout(fadeIn, 16);
       }
     }, FADE_OUT_MS + 10);
 
@@ -543,6 +614,7 @@
   }
 
   function flushAllBuffers() {
+    pruneClosedSockets();
     let totalFlushed = 0;
     let anyOverflow = false;
     for (const sock of activeSockets) {
@@ -555,6 +627,7 @@
   }
 
   function triggerRefresh(options) {
+    pruneClosedSockets();
     const forceFullReload = Boolean(options && options.forceFullReload);
     const now = Date.now();
     if (!forceFullReload && now < refreshCooldownUntil) {
@@ -1307,19 +1380,44 @@
     let touchStartY = 0;
     let touchPullDist = 0;
     let touchScrollEl = null;
+    let pullSafetyTimer = null;
+
+    // --- Wheel / Trackpad Overscroll at Top (Desktop Scroll-to-Refresh) ---
+    let wheelAccum = 0;
+    let wheelResetTimer = null;
+    let wheelCooldownUntil = 0;
+
+    function clearPullSafetyTimer() {
+      if (pullSafetyTimer) {
+        pageWindow.clearTimeout(pullSafetyTimer);
+        pullSafetyTimer = null;
+      }
+    }
+
+    function resetGestureState() {
+      touchActive = false;
+      pullIntercepted = false;
+      touchPullDist = 0;
+      touchScrollEl = null;
+      clearPullSafetyTimer();
+      wheelAccum = 0;
+      if (wheelResetTimer) {
+        pageWindow.clearTimeout(wheelResetTimer);
+        wheelResetTimer = null;
+      }
+      setPullIndicator(false, 0, '');
+    }
 
     pageWindow.addEventListener(
       'touchstart',
       (e) => {
         if (!settings.enableTouchPull) return;
         if (!e.touches || e.touches.length !== 1) {
-          touchActive = false;
-          pullIntercepted = false;
+          resetGestureState();
           return;
         }
         if (isIgnoredTarget(e.target)) {
-          touchActive = false;
-          pullIntercepted = false;
+          resetGestureState();
           return;
         }
         touchScrollEl = findScrollContainer(e.target);
@@ -1342,27 +1440,23 @@
       (e) => {
         if (!touchActive || !settings.enableTouchPull) return;
         if (!e.touches || e.touches.length !== 1) {
-          touchActive = false;
-          pullIntercepted = false;
-          setPullIndicator(false, 0, '');
+          resetGestureState();
           return;
         }
         const dx = e.touches[0].clientX - touchStartX;
         const dy = e.touches[0].clientY - touchStartY;
 
         if (dy <= 0 || Math.abs(dx) > Math.abs(dy) * 0.85 || !isAtTop(touchScrollEl)) {
-          if (touchPullDist > 0) {
-            setPullIndicator(false, 0, '');
-          }
-          touchActive = false;
-          pullIntercepted = false;
-          touchPullDist = 0;
+          resetGestureState();
           return;
         }
 
         if (dy > 8) {
           pullIntercepted = true;
           touchPullDist = dy;
+          clearPullSafetyTimer();
+          pullSafetyTimer = pageWindow.setTimeout(resetGestureState, 6000);
+
           const { touchPx } = getThresholds();
           const progress = Math.min(1, dy / touchPx);
           setPullIndicator(true, progress, getPullLabel(progress, false));
@@ -1386,10 +1480,7 @@
       if (!touchActive) return;
       const dist = touchPullDist;
       const wasIntercepted = pullIntercepted;
-      touchActive = false;
-      pullIntercepted = false;
-      touchPullDist = 0;
-      setPullIndicator(false, 0, '');
+      resetGestureState();
 
       if (wasIntercepted) {
         if (e && typeof e.stopImmediatePropagation === 'function') {
@@ -1414,10 +1505,7 @@
           if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
           if (typeof e.stopPropagation === 'function') e.stopPropagation();
         }
-        touchActive = false;
-        pullIntercepted = false;
-        touchPullDist = 0;
-        setPullIndicator(false, 0, '');
+        resetGestureState();
       },
       { passive: true, capture: true }
     );
@@ -1443,11 +1531,6 @@
       },
       { passive: true, capture: true }
     );
-
-    // --- Wheel / Trackpad Overscroll at Top (Desktop Scroll-to-Refresh) ---
-    let wheelAccum = 0;
-    let wheelResetTimer = null;
-    let wheelCooldownUntil = 0;
 
     pageWindow.addEventListener(
       'wheel',
@@ -1493,6 +1576,74 @@
         triggerRefresh();
       }
     });
+
+    // --- Tab Switch, Visibility, Cross-Tab Sync & SPA Route Resilience ---
+    function onTabInterrupt() {
+      resetGestureState();
+      cleanupFade();
+    }
+
+    function onTabResume() {
+      resetGestureState();
+      cleanupFade();
+      const wasEnabled = settings.enabled;
+      settings = loadSettings();
+      pruneClosedSockets();
+      if (wasEnabled && !settings.enabled) {
+        flushAllBuffers();
+      } else {
+        notifyStateChanged();
+      }
+    }
+
+    pageWindow.addEventListener('blur', onTabInterrupt);
+    pageWindow.addEventListener('pagehide', onTabInterrupt);
+    pageWindow.addEventListener('focus', onTabResume);
+    pageWindow.addEventListener('popstate', () => {
+      onTabInterrupt();
+      lastEmptyRefreshAt = 0;
+    });
+
+    if (pageWindow.document && typeof pageWindow.document.addEventListener === 'function') {
+      pageWindow.document.addEventListener('visibilitychange', () => {
+        if (pageWindow.document.visibilityState === 'hidden') {
+          onTabInterrupt();
+        } else {
+          onTabResume();
+        }
+      });
+    }
+
+    // Sync settings immediately when changed in another misskey.io browser tab
+    pageWindow.addEventListener('storage', (e) => {
+      if (e && e.key && e.key !== STORAGE_KEY) return;
+      const wasEnabled = settings.enabled;
+      settings = loadSettings();
+      if (wasEnabled && !settings.enabled) {
+        flushAllBuffers();
+      } else {
+        notifyStateChanged();
+      }
+    });
+
+    // Reset transient gesture/fade state on SPA route transitions (history.pushState / replaceState)
+    if (pageWindow.history) {
+      for (const method of ['pushState', 'replaceState']) {
+        const orig = pageWindow.history[method];
+        if (typeof orig === 'function') {
+          try {
+            pageWindow.history[method] = function wrappedHistoryMethod(...args) {
+              const result = orig.apply(this, args);
+              onTabInterrupt();
+              lastEmptyRefreshAt = 0;
+              return result;
+            };
+          } catch {
+            // Ignore read-only history properties
+          }
+        }
+      }
+    }
   }
 
   // =========================================================================
