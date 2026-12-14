@@ -1,15 +1,18 @@
 # Misskey Manual Reload
 
-[misskey.io](https://misskey.io/) のリアルタイム自動更新を止め、**スワイプ（下に引く）・上スクロール・ドラッグ・タップ**など自分のタイミングだけでタイムラインを更新できるようにするアクセシビリティ向けブラウザアドオン＆ユーザースクリプトです。
+**Misskey（misskey.io 等）・Sharkey・Firefish・CherryPick・FoundKey・Iceshrimp などの Misskey フォーク全般**でリアルタイム自動更新を止め、**スワイプ（下に引く）・上スクロール・ドラッグ・タップ**など自分のタイミングだけでタイムラインを更新できるようにするアクセシビリティ向けブラウザアドオン＆ユーザースクリプトです。
 
-> Accessibility browser add-on & userscript for neurodivergent users: pauses Misskey.io's real-time timeline streaming so posts never jump or move unexpectedly while reading, and lets you refresh manually via pull/swipe, scroll, drag, or click.
+> Accessibility browser add-on & userscript for Misskey, Sharkey, and other Misskey forks: automatically detects Misskey/fork instances (staying completely dormant on non-Misskey sites), pauses real-time timeline streaming, and lets you refresh manually at your own pace.
 
 ---
 
 ## 主な機能 / Features
 
+- **Misskey & フォーク自動判定（任意のインスタンス対応）**
+  - `misskey.io` だけでなく、**Sharkey**・Firefish・CherryPick・FoundKey・個人運用サーバーなど、あらゆる HTTPS ドメインの Misskey 系サーバーを自動検出して有効化します。
+  - 一般のウェブサイト（Misskey 系以外）では完全に休止状態（UI・ジェスチャー・CSS 一切適用なし）のまま動作を妨げません。
 - **タイムラインのリアルタイム更新を停止**
-  - Misskey の WebSocket (`/streaming`) を通信レベルで制御し、`homeTimeline` / `localTimeline` / `hybridTimeline` / `globalTimeline` / `userList` / `hashtag` / `roleTimeline` / `antenna` / `channel` の新着ノート自動流下を止めます。
+  - Misskey / Sharkey の WebSocket (`/streaming`) を通信レベルで制御し、`homeTimeline` / `localTimeline` / `hybridTimeline` / `globalTimeline` / `bubbleTimeline`（Sharkey 等）/ `userList` / `hashtag` / `roleTimeline` / `antenna` / `channel` および `*Timeline` チャンネルの新着ノート自動流下を止めます。
   - 通知・メンション・ドライブアップロードなどの `main` チャンネルはそのまま動作するため、投稿や通知は壊れません。
 - **選べる手動更新ジェスチャー**
   - **スマホ（iOS / Android）**: 画面最上部で**下にスワイプ（プル・トゥ・リフレッシュ）**

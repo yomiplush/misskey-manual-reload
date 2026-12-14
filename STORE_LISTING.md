@@ -10,13 +10,13 @@ Chrome Web ストアのデベロッパーダッシュボードへ提出する際
 ## 2. Privacy Practices（プライバシーに関する取り組み）
 
 ### Single Purpose（単一用途の説明）
-> Pause real-time timeline streaming updates on misskey.io and let users manually refresh the timeline via swipe/pull, scroll, drag, or click for reading comfort and accessibility.
+> Pause real-time timeline streaming updates on Misskey, Sharkey, and other Misskey forks, letting users manually refresh the timeline via swipe/pull, scroll, drag, or click for reading comfort and accessibility.
 
 ### Permission Justifications（権限の理由）
 - **`activeTab`**:
-  > Used only when the user clicks the extension toolbar icon to communicate with the active misskey.io tab in order to read/update user preferences and trigger a manual timeline refresh.
-- **Host permissions / Content Script (`https://misskey.io/*`)**:
-  > Scoped strictly to https://misskey.io/* to locally buffer incoming timeline WebSocket note events and provide manual refresh gestures and controls.
+  > Used only when the user clicks the extension toolbar icon to communicate with the active Misskey or Sharkey tab in order to read/update user preferences and trigger a manual timeline refresh.
+- **Host permissions / Content Script (`https://*/*`)**:
+  > Misskey, Sharkey, Firefish, CherryPick, and other Misskey forks are decentralized Fediverse servers hosted on arbitrary HTTPS domains. The script remains completely dormant on non-Misskey sites and activates only when a Misskey/fork instance is detected, locally buffering incoming timeline WebSocket note events until manual refresh.
 - **Remote code**:
   > **No, I am not using remote code.**（すべてのコードがパッケージ内に含まれており、外部スクリプトや `eval` は一切使用していません。）
 

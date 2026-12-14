@@ -77,7 +77,7 @@
   }
 
   function renderState(state) {
-    if (!state || !state.settings) {
+    if (!state || !state.active || !state.settings) {
       badge.textContent = msg('statusOff', 'OFF');
       badge.dataset.active = 'false';
       notice.hidden = false;

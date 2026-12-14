@@ -464,6 +464,7 @@ test('only timeline notes list fades softly (never whole main/page), flushes at 
 
 test('tab blur mid-pull resets pullIntercepted so pointer events are never stuck blocked', () => {
   const env = createMockEnvironment();
+  env.api.activateForMisskey();
   const target = { nodeType: 1, closest: () => null, parentElement: null };
 
   // Start downward pull at top
@@ -479,6 +480,14 @@ test('tab blur mid-pull resets pullIntercepted so pointer events are never stuck
     stopImmediatePropagation() {},
     stopPropagation() {},
   });
+
+  // Verify pointermove IS blocked while actively pulling
+  let blockedDuringPull = false;
+  env.dispatchWindowEvent('pointermove', {
+    stopImmediatePropagation() { blockedDuringPull = true; },
+    stopPropagation() { blockedDuringPull = true; },
+  });
+  assert.equal(blockedDuringPull, true, 'pointermove is intercepted during active pull');
 
   // Switch away from tab without touchend firing
   env.dispatchWindowEvent('blur', {});
@@ -602,6 +611,79 @@ test('findTimelineElement skips hidden inactive tab DOM and fades only visible t
   assert.equal(visibleList.style.opacity, '0.15', 'visible active tab timeline fades softly');
 
   // Clean up timer
+  env.window.document.visibilityState = 'hidden';
+  env.dispatchDocumentEvent('visibilitychange', {});
+});
+
+test('stays completely dormant on non-Misskey websites', () => {
+  const env = createMockEnvironment();
+  // No Misskey DOM markers and no /streaming WebSocket connect yet
+  assert.equal(env.api.getState().active, false);
+
+  // Connecting to a non-Misskey WebSocket does NOT activate
+  const ws = new env.window.WebSocket('wss://example.com/realtime');
+  ws.send(JSON.stringify({ type: 'subscribe', channel: 'chat' }));
+  assert.equal(env.api.getState().active, false);
+});
+
+test('auto-activates on Sharkey / Misskey forks and holds bubbleTimeline & custom *Timeline channels', () => {
+  const env = createMockEnvironment();
+  assert.equal(env.api.getState().active, false);
+
+  const ws = new env.window.WebSocket('wss://sharkey.example.social/streaming?i=tok');
+  const received = [];
+  ws.addEventListener('message', (e) => received.push(JSON.parse(e.data)));
+
+  // Sharkey connects to bubbleTimeline and a fork-specific customTimeline
+  ws.send(JSON.stringify({ type: 'connect', body: { channel: 'bubbleTimeline', id: '70' } }));
+  assert.equal(env.api.getState().active, true, 'auto-activated on /streaming connect');
+
+  ws.send(JSON.stringify({ type: 'connect', body: { channel: 'customForkTimeline', id: '71' } }));
+  ws._emitFromServer({ type: 'channel', body: { id: '70', type: 'note', body: { id: 'bubble-1' } } });
+  ws._emitFromServer({ type: 'channel', body: { id: '71', type: 'note', body: { id: 'fork-1' } } });
+
+  assert.equal(received.length, 0, 'both Sharkey bubbleTimeline and fork *Timeline notes are held');
+  assert.equal(env.api.getState().pendingCount, 2);
+
+  const res = env.api.triggerRefresh();
+  assert.equal(res.action, 'flush');
+  assert.equal(res.flushedCount, 2);
+  assert.equal(received.length, 2);
+  assert.equal(received[0].body.body.id, 'bubble-1');
+  assert.equal(received[1].body.body.id, 'fork-1');
+});
+
+test('detectMisskeyDom recognizes Sharkey meta application-name and modern data-scroll-anchor timeline', () => {
+  const env = createMockEnvironment();
+  env.window.document.querySelector = (sel) => {
+    if (sel.includes('application-name')) {
+      return { getAttribute: () => 'Sharkey' };
+    }
+    return null;
+  };
+  assert.equal(env.api.detectMisskeyDom(), true);
+
+  // Also test [data-scroll-anchor] timeline container detection (Misskey 2024+ / Sharkey)
+  const mockNotesWrapper = {
+    tagName: 'DIV',
+    style: { opacity: '', transition: '' },
+    parentElement: { tagName: 'DIV' },
+    getBoundingClientRect: () => ({ width: 580, height: 1000 }),
+  };
+  const mockAnchor = {
+    parentElement: mockNotesWrapper,
+    getBoundingClientRect: () => ({ width: 580, height: 120 }),
+  };
+  env.window.document.querySelectorAll = (sel) =>
+    sel === '[data-scroll-anchor]' ? [mockAnchor] : [];
+
+  const ws = new env.window.WebSocket('wss://sharkey.example.social/streaming?i=tok');
+  ws.send(JSON.stringify({ type: 'connect', body: { channel: 'homeTimeline', id: '80' } }));
+  ws._emitFromServer({ type: 'channel', body: { id: '80', type: 'note', body: { id: 's80' } } });
+
+  env.api.triggerRefresh();
+  assert.equal(mockNotesWrapper.style.opacity, '0.15', 'fades [data-scroll-anchor] parent notes list');
+
   env.window.document.visibilityState = 'hidden';
   env.dispatchDocumentEvent('visibilitychange', {});
 });

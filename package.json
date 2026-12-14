@@ -1,7 +1,7 @@
 {
   "name": "misskey-manual-reload",
-  "version": "1.3.1",
-  "description": "Stop real-time timeline updates on Misskey.io and refresh manually via pull/swipe, drag, or scroll — accessibility browser extension & userscript for iOS and Android.",
+  "version": "1.4.0",
+  "description": "Stop real-time timeline updates on Misskey, Sharkey, and Misskey forks and refresh manually via pull/swipe, drag, or scroll.",
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",

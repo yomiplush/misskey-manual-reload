@@ -4,7 +4,7 @@
     "description": "拡張機能名"
   },
   "extDescription": {
-    "message": "misskey.io のリアルタイム更新を止め、スワイプ・上スクロール・ドラッグ等で自分のタイミングで手動更新できるアクセシビリティ拡張機能です。",
+    "message": "Misskey・Sharkey 等のリアルタイム更新を止め、スワイプ・上スクロール・ドラッグ等で手動更新できるアクセシビリティ拡張機能です。",
     "description": "拡張機能の説明（132文字以内）"
   },
   "statusOff": {
@@ -17,7 +17,7 @@
     "message": "自動"
   },
   "inactiveNotice": {
-    "message": "misskey.io のタブを開いた状態で使用してください。"
+    "message": "Misskey / Sharkey などの対応タブを開いた状態で使用してください。"
   },
   "btnRefreshNow": {
     "message": "今すぐ更新"

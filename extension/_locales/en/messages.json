@@ -4,7 +4,7 @@
     "description": "Extension name"
   },
   "extDescription": {
-    "message": "Pause real-time timeline updates on Misskey.io and refresh manually via pull, scroll, drag, or click. Built for accessibility.",
+    "message": "Pause real-time timeline updates on Misskey, Sharkey & forks and refresh manually via pull, scroll, drag, or click.",
     "description": "Extension description (max 132 characters)"
   },
   "statusOff": {
@@ -17,7 +17,7 @@
     "message": "Live"
   },
   "inactiveNotice": {
-    "message": "Open a misskey.io tab to use these controls."
+    "message": "Open a Misskey / Sharkey tab to use these controls."
   },
   "btnRefreshNow": {
     "message": "Refresh Now"

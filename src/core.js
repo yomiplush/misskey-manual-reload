@@ -33,12 +33,28 @@
     'localTimeline',
     'hybridTimeline',
     'globalTimeline',
+    'bubbleTimeline',
+    'mediaTimeline',
+    'recommendedTimeline',
+    'trendingTimeline',
+    'userTimeline',
     'userList',
     'hashtag',
     'roleTimeline',
     'antenna',
     'channel',
   ]);
+
+  const MISSKEY_APP_ROOT_SELECTOR =
+    '#misskey_app, #sharkey_app, #firefish_app, #calckey_app, #cherrypick_app, #iceshrimp_app, #catodon_app, #misskey_meta, #misskey_clientCtx';
+
+  const MISSKEY_META_PATTERN =
+    /misskey|sharkey|firefish|calckey|cherrypick|foundkey|iceshrimp|catodon|meisskey/i;
+
+  function isTimelineChannelName(channelName) {
+    if (!channelName) return false;
+    return TIMELINE_CHANNELS.has(channelName) || /Timeline$/.test(channelName);
+  }
 
   const DEFAULT_SETTINGS = Object.freeze({
     enabled: true,
@@ -79,7 +95,7 @@
       modeReload: 'ページ全体を再読み込み',
       settingPauseReactions: 'リアクション等のリアルタイム変化も止める',
       settingShowCount: '新着件数を表示する',
-      settingShowBar: '上部の操作バーを表示する',
+      settingShowBar: '画面上の操作バーを表示する',
       settingDodgeOnHover: 'マウスオーバーで左右によける',
       settingFadeTransition: '更新時にフェード演出を使う',
       settingTouchPull: 'スワイプ（下に引く）で更新',
@@ -231,7 +247,7 @@
     if (parsed.type === 'channel' && parsed.body && typeof parsed.body === 'object') {
       const channelId = parsed.body.id != null ? String(parsed.body.id) : null;
       const channelName = channelId ? channelMap.get(channelId) : null;
-      if (channelName && TIMELINE_CHANNELS.has(channelName) && parsed.body.type === 'note') {
+      if (channelName && isTimelineChannelName(channelName) && parsed.body.type === 'note') {
         return { hold: true, channelId };
       }
     }
@@ -328,6 +344,7 @@
           if (parsed && parsed.body && typeof parsed.body === 'object') {
             if (parsed.type === 'connect' && parsed.body.id != null && parsed.body.channel) {
               this._mmrChannelMap.set(String(parsed.body.id), String(parsed.body.channel));
+              activateForMisskey('websocket');
             } else if (parsed.type === 'disconnect' && parsed.body.id != null) {
               const id = String(parsed.body.id);
               this._mmrChannelMap.delete(id);
@@ -466,7 +483,19 @@
   function isWholePageContainer(el) {
     if (!el) return true;
     const tag = el.tagName ? String(el.tagName).toUpperCase() : '';
-    return tag === 'MAIN' || tag === 'BODY' || tag === 'HTML' || el.id === 'misskey_app';
+    const id = el.id ? String(el.id) : '';
+    return (
+      tag === 'MAIN' ||
+      tag === 'BODY' ||
+      tag === 'HTML' ||
+      id === 'misskey_app' ||
+      id === 'sharkey_app' ||
+      id === 'firefish_app' ||
+      id === 'calckey_app' ||
+      id === 'cherrypick_app' ||
+      id === 'iceshrimp_app' ||
+      id === 'catodon_app'
+    );
   }
 
   function isElementVisible(el) {
@@ -488,6 +517,17 @@
       for (let i = 0; i < feeds.length; i++) {
         if (!isWholePageContainer(feeds[i]) && isElementVisible(feeds[i])) {
           return feeds[i];
+        }
+      }
+
+      // Modern Misskey / Sharkey (MkStreamingNotesTimeline.vue) marks notes with [data-scroll-anchor]
+      const anchors = doc.querySelectorAll('[data-scroll-anchor]');
+      for (let i = 0; i < anchors.length; i++) {
+        const anchor = anchors[i];
+        if (!isElementVisible(anchor)) continue;
+        const parent = anchor.parentElement;
+        if (parent && !isWholePageContainer(parent) && isElementVisible(parent)) {
+          return parent;
         }
       }
     } else if (typeof doc.querySelector === 'function') {
@@ -672,6 +712,7 @@
 
   const ui = {
     mounted: false,
+    host: null,
     shadow: null,
     bar: null,
     statusBtn: null,
@@ -754,8 +795,14 @@
   }
 
   function renderUI() {
+    if (!isActivated) return;
     syncOverscrollOverride();
     if (!ui.mounted) return;
+    // Self-heal if SPA re-hydration detached our Shadow DOM host from document.body
+    const doc = pageWindow.document;
+    if (ui.host && ui.host.isConnected === false && doc && doc.body) {
+      doc.body.appendChild(ui.host);
+    }
     const pending = getTotalPendingCount();
 
     ui.bar.style.display = settings.showFloatingBar ? 'inline-flex' : 'none';
@@ -829,15 +876,16 @@
     host.id = 'misskey-manual-reload-root';
     host.style.cssText = 'all: initial; position: fixed; inset: 0; pointer-events: none; z-index: 2147483640;';
     doc.body.appendChild(host);
+    ui.host = host;
 
     const shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = `
       <style>
         :host {
-          --mmr-bg: var(--panel, rgba(28, 30, 36, 0.92));
-          --mmr-fg: var(--fg, #e9edf2);
-          --mmr-accent: var(--accent, #86b300);
-          --mmr-border: var(--divider, rgba(140, 150, 165, 0.28));
+          --mmr-bg: var(--MI_THEME-panel, var(--panel, rgba(28, 30, 36, 0.92)));
+          --mmr-fg: var(--MI_THEME-fg, var(--fg, #e9edf2));
+          --mmr-accent: var(--MI_THEME-accent, var(--accent, #86b300));
+          --mmr-border: var(--MI_THEME-divider, var(--divider, rgba(140, 150, 165, 0.28)));
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
           font-size: 13px;
           line-height: 1.4;
@@ -1629,11 +1677,57 @@
   }
 
   // =========================================================================
-  // 5. Extension Popup Bridge (CustomEvent) & Public API
+  // 5. Misskey / Sharkey / Fork Auto-Detection & Lazy Activation
+  // =========================================================================
+
+  let isActivated = false;
+  let gesturesInstalled = false;
+
+  function detectMisskeyDom() {
+    const doc = pageWindow.document;
+    if (!doc || typeof doc.querySelector !== 'function') return false;
+    try {
+      if (doc.querySelector(MISSKEY_APP_ROOT_SELECTOR)) {
+        return true;
+      }
+      const appMeta = doc.querySelector('meta[name="application-name"], meta[name="generator"]');
+      if (appMeta && typeof appMeta.getAttribute === 'function') {
+        const content = appMeta.getAttribute('content') || '';
+        if (MISSKEY_META_PATTERN.test(content)) {
+          return true;
+        }
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  function activateForMisskey() {
+    if (isActivated) return;
+    isActivated = true;
+    if (!gesturesInstalled) {
+      gesturesInstalled = true;
+      installGestures();
+    }
+    const doc = pageWindow.document;
+    if (doc) {
+      if (doc.readyState === 'loading' && typeof doc.addEventListener === 'function') {
+        doc.addEventListener('DOMContentLoaded', mountUI, { once: true });
+      } else {
+        mountUI();
+      }
+    }
+    notifyStateChanged();
+  }
+
+  // =========================================================================
+  // 6. Extension Popup Bridge (postMessage) & Public API
   // =========================================================================
 
   function getSnapshot() {
     return {
+      active: isActivated,
       settings: Object.assign({}, settings),
       pendingCount: getTotalPendingCount(),
       connectedSockets: activeSockets.size,
@@ -1666,7 +1760,11 @@
       if (!data || data.source !== BRIDGE_SOURCE_TO_PAGE || !data.payload) return;
       const detail = data.payload;
       if (detail.type === 'getState') {
-        notifyStateChanged();
+        if (!isActivated && detectMisskeyDom()) {
+          activateForMisskey();
+        } else {
+          notifyStateChanged();
+        }
       } else if (detail.type === 'updateSettings' && detail.settings) {
         updateSettings(detail.settings);
       } else if (detail.type === 'refresh') {
@@ -1682,16 +1780,22 @@
     triggerRefresh,
     flushAllBuffers,
     handleBarHover,
+    activateForMisskey,
+    detectMisskeyDom,
     TIMELINE_CHANNELS,
   };
 
-  // Boot UI and gestures when DOM is ready
-  installGestures();
+  // Check DOM markers lazily so non-Misskey websites stay completely untouched
   if (pageWindow.document) {
-    if (pageWindow.document.readyState === 'loading') {
-      pageWindow.document.addEventListener('DOMContentLoaded', mountUI, { once: true });
+    const checkDomAndActivate = () => {
+      if (detectMisskeyDom()) {
+        activateForMisskey();
+      }
+    };
+    if (pageWindow.document.readyState === 'loading' && typeof pageWindow.document.addEventListener === 'function') {
+      pageWindow.document.addEventListener('DOMContentLoaded', checkDomAndActivate, { once: true });
     } else {
-      mountUI();
+      checkDomAndActivate();
     }
   }
 })(typeof window !== 'undefined' ? window : globalThis);
