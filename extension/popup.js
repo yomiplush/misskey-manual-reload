@@ -16,6 +16,7 @@
     pauseNoteUpdated: document.getElementById('opt-pause-reactions'),
     showPendingCount: document.getElementById('opt-show-count'),
     showFloatingBar: document.getElementById('opt-show-bar'),
+    dodgeOnHover: document.getElementById('opt-dodge-hover'),
     enableTouchPull: document.getElementById('opt-touch-pull'),
     enableWheelReload: document.getElementById('opt-wheel-reload'),
     sensitivity: document.getElementById('opt-sensitivity'),
@@ -72,6 +73,7 @@
     fields.pauseNoteUpdated.checked = Boolean(s.pauseNoteUpdated);
     fields.showPendingCount.checked = Boolean(s.showPendingCount);
     fields.showFloatingBar.checked = Boolean(s.showFloatingBar);
+    fields.dodgeOnHover.checked = Boolean(s.dodgeOnHover);
     fields.enableTouchPull.checked = Boolean(s.enableTouchPull);
     fields.enableWheelReload.checked = Boolean(s.enableWheelReload);
     fields.sensitivity.value = s.sensitivity;

@@ -46,6 +46,7 @@
     pauseNoteUpdated: false,
     showPendingCount: true,
     showFloatingBar: true,
+    dodgeOnHover: true,
     enableTouchPull: true,
     enableWheelReload: true,
     sensitivity: 'medium', // 'low' | 'medium' | 'high'
@@ -78,6 +79,7 @@
       settingPauseReactions: 'リアクション等のリアルタイム変化も止める',
       settingShowCount: '新着件数を表示する',
       settingShowBar: '上部の操作バーを表示する',
+      settingDodgeOnHover: 'マウスオーバーで左右によける',
       settingTouchPull: 'スワイプ（下に引く）で更新',
       settingWheelReload: '最上部での上スクロールで更新',
       settingSensitivity: '操作の感度',
@@ -108,6 +110,7 @@
       settingPauseReactions: 'Also pause live reactions & edits',
       settingShowCount: 'Show pending note count',
       settingShowBar: 'Show floating control bar',
+      settingDodgeOnHover: 'Move bar to opposite side on hover',
       settingTouchPull: 'Swipe / pull down to refresh',
       settingWheelReload: 'Scroll up at top to refresh',
       settingSensitivity: 'Gesture sensitivity',
@@ -146,6 +149,9 @@
     }
     if (typeof raw.showFloatingBar === 'boolean') {
       merged.showFloatingBar = raw.showFloatingBar;
+    }
+    if (typeof raw.dodgeOnHover === 'boolean') {
+      merged.dodgeOnHover = raw.dodgeOnHover;
     }
     if (typeof raw.enableTouchPull === 'boolean') {
       merged.enableTouchPull = raw.enableTouchPull;
@@ -485,7 +491,21 @@
     toast: null,
     liveRegion: null,
     settingsOpen: false,
+    barSide: 'right',
+    dodgeCooldownUntil: 0,
   };
+
+  function handleBarHover(event) {
+    if (!settings.dodgeOnHover || ui.settingsOpen) return false;
+    if (event && event.pointerType === 'touch') return false;
+    if (event && event.shiftKey) return false;
+    const now = Date.now();
+    if (now < ui.dodgeCooldownUntil) return false;
+    ui.barSide = ui.barSide === 'right' ? 'left' : 'right';
+    ui.dodgeCooldownUntil = now + 300;
+    renderUI();
+    return true;
+  }
 
   function showToast(message) {
     if (!ui.mounted || !ui.toast) return;
@@ -521,6 +541,9 @@
 
     ui.bar.style.display = settings.showFloatingBar ? 'inline-flex' : 'none';
     ui.bar.dataset.enabled = settings.enabled ? 'true' : 'false';
+    ui.bar.dataset.side = ui.barSide;
+    if (ui.toast) ui.toast.dataset.side = ui.barSide;
+    if (ui.panel) ui.panel.dataset.side = ui.barSide;
 
     const statusLabel = settings.enabled ? t.paused : t.live;
     const countSuffix =
@@ -554,6 +577,7 @@
     setChecked('mmr-pause-reactions', settings.pauseNoteUpdated);
     setChecked('mmr-show-count', settings.showPendingCount);
     setChecked('mmr-show-bar', settings.showFloatingBar);
+    setChecked('mmr-dodge-hover', settings.dodgeOnHover);
     setChecked('mmr-touch-pull', settings.enableTouchPull);
     setChecked('mmr-wheel-reload', settings.enableWheelReload);
     setValue('mmr-sensitivity', settings.sensitivity);
@@ -649,6 +673,7 @@
           position: fixed;
           bottom: max(14px, env(safe-area-inset-bottom, 14px));
           right: 14px;
+          left: auto;
           display: inline-flex;
           align-items: center;
           gap: 4px;
@@ -663,6 +688,10 @@
           -webkit-user-select: none;
           touch-action: none;
           z-index: 2147483642;
+        }
+        .mmr-bar[data-side="left"] {
+          left: 14px;
+          right: auto;
         }
         .mmr-bar[data-enabled="true"] {
           border-color: var(--mmr-accent);
@@ -701,6 +730,7 @@
           position: fixed;
           bottom: calc(max(14px, env(safe-area-inset-bottom, 14px)) + 54px);
           right: 14px;
+          left: auto;
           background: var(--mmr-bg);
           color: var(--mmr-fg);
           border: 1px solid var(--mmr-border);
@@ -713,6 +743,10 @@
           transition: opacity 0.15s ease;
           z-index: 2147483644;
         }
+        .mmr-toast[data-side="left"] {
+          left: 14px;
+          right: auto;
+        }
         .mmr-toast[data-visible="true"] {
           opacity: 1;
         }
@@ -720,6 +754,7 @@
           position: fixed;
           bottom: calc(max(14px, env(safe-area-inset-bottom, 14px)) + 54px);
           right: 14px;
+          left: auto;
           width: min(320px, calc(100vw - 28px));
           max-height: 75vh;
           overflow-y: auto;
@@ -732,6 +767,10 @@
           backdrop-filter: blur(10px);
           display: none;
           z-index: 2147483646;
+        }
+        .mmr-panel[data-side="left"] {
+          left: 14px;
+          right: auto;
         }
         .mmr-panel[data-open="true"] {
           display: block;
@@ -851,6 +890,10 @@
           <input type="checkbox" id="mmr-show-bar" />
         </div>
         <div class="mmr-row">
+          <label for="mmr-dodge-hover">${t.settingDodgeOnHover}</label>
+          <input type="checkbox" id="mmr-dodge-hover" />
+        </div>
+        <div class="mmr-row">
           <label for="mmr-touch-pull">${t.settingTouchPull}</label>
           <input type="checkbox" id="mmr-touch-pull" />
         </div>
@@ -884,6 +927,8 @@
     ui.toast = shadow.getElementById('mmr-toast');
     ui.liveRegion = shadow.getElementById('mmr-live');
     ui.mounted = true;
+
+    ui.bar.addEventListener('pointerenter', handleBarHover);
 
     ui.statusBtn.addEventListener('click', () => {
       updateSettings({ enabled: !settings.enabled });
@@ -950,6 +995,7 @@
     bindCheckbox('mmr-pause-reactions', 'pauseNoteUpdated');
     bindCheckbox('mmr-show-count', 'showPendingCount');
     bindCheckbox('mmr-show-bar', 'showFloatingBar');
+    bindCheckbox('mmr-dodge-hover', 'dodgeOnHover');
     bindCheckbox('mmr-touch-pull', 'enableTouchPull');
     bindCheckbox('mmr-wheel-reload', 'enableWheelReload');
     bindSelect('mmr-sensitivity', 'sensitivity');
@@ -1160,6 +1206,7 @@
       pendingCount: getTotalPendingCount(),
       connectedSockets: activeSockets.size,
       overflowed: hasAnyOverflow(),
+      barSide: ui.barSide,
     };
   }
 
@@ -1202,6 +1249,7 @@
     updateSettings,
     triggerRefresh,
     flushAllBuffers,
+    handleBarHover,
     TIMELINE_CHANNELS,
   };
 

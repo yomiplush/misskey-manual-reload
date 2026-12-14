@@ -365,3 +365,32 @@ test('postMessage bridge responds to getState and updateSettings commands', () =
   assert.equal(lastMsg.payload.settings.sensitivity, 'high');
   assert.equal(lastMsg.payload.settings.showPendingCount, false);
 });
+
+test('hovering floating bar moves it from right to left and back to right', async () => {
+  const env = createMockEnvironment();
+  assert.equal(env.api.getState().barSide, 'right');
+
+  // Mouse hover on right -> moves to left
+  assert.equal(env.api.handleBarHover({ pointerType: 'mouse', shiftKey: false }), true);
+  assert.equal(env.api.getState().barSide, 'left');
+
+  // Immediate re-trigger within 300ms cooldown is ignored
+  assert.equal(env.api.handleBarHover({ pointerType: 'mouse', shiftKey: false }), false);
+  assert.equal(env.api.getState().barSide, 'left');
+
+  // Wait past 300ms cooldown, then mouse hover on left -> moves back to right
+  await new Promise((r) => setTimeout(r, 320));
+  assert.equal(env.api.handleBarHover({ pointerType: 'mouse', shiftKey: false }), true);
+  assert.equal(env.api.getState().barSide, 'right');
+
+  // Touch pointer or Shift+hover does NOT dodge
+  await new Promise((r) => setTimeout(r, 320));
+  assert.equal(env.api.handleBarHover({ pointerType: 'touch', shiftKey: false }), false);
+  assert.equal(env.api.handleBarHover({ pointerType: 'mouse', shiftKey: true }), false);
+  assert.equal(env.api.getState().barSide, 'right');
+
+  // Disabling dodgeOnHover stops dodging
+  env.api.updateSettings({ dodgeOnHover: false });
+  assert.equal(env.api.handleBarHover({ pointerType: 'mouse', shiftKey: false }), false);
+  assert.equal(env.api.getState().barSide, 'right');
+});
