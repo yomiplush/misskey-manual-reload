@@ -271,7 +271,7 @@ test('empty smart refresh returns noop first, then full reload on second pull wi
   assert.equal(env.getReloadCount(), 1);
 });
 
-test('touch pull-to-refresh at top triggers flush and prevents native reload in smart mode', () => {
+test('touch pull-to-refresh at top overrides Misskey pull-to-refresh and triggers flush', () => {
   const env = createMockEnvironment();
   const ws = new env.window.WebSocket('wss://misskey.io/streaming?i=tok');
   const received = [];
@@ -281,6 +281,8 @@ test('touch pull-to-refresh at top triggers flush and prevents native reload in 
   ws._emitFromServer({ type: 'channel', body: { id: '5', type: 'note', body: { id: 'h1' } } });
 
   let prevented = false;
+  let moveStopped = false;
+  let endStopped = false;
   const target = { nodeType: 1, closest: () => null, parentElement: null };
 
   env.dispatchWindowEvent('touchstart', {
@@ -294,10 +296,22 @@ test('touch pull-to-refresh at top triggers flush and prevents native reload in 
     preventDefault() {
       prevented = true;
     },
+    stopImmediatePropagation() {
+      moveStopped = true;
+    },
+    stopPropagation() {},
   });
-  env.dispatchWindowEvent('touchend', { target });
+  env.dispatchWindowEvent('touchend', {
+    target,
+    stopImmediatePropagation() {
+      endStopped = true;
+    },
+    stopPropagation() {},
+  });
 
-  assert.equal(prevented, true, 'native pull-to-refresh prevented in smart mode');
+  assert.equal(prevented, true, 'native pull-to-refresh prevented');
+  assert.equal(moveStopped, true, 'Misskey touchmove pull-to-refresh overridden');
+  assert.equal(endStopped, true, 'Misskey touchend pull-to-refresh overridden');
   assert.equal(received.length, 1, 'buffered note flushed on pull release');
   assert.equal(received[0].body.body.id, 'h1');
 });

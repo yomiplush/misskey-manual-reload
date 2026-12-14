@@ -422,6 +422,7 @@
   let lastEmptyRefreshAt = 0;
   let toastTimer = null;
   let isFadeTransitioning = false;
+  let refreshCooldownUntil = 0;
 
   const FADE_OUT_MS = 130;
   const FADE_IN_MS = 200;
@@ -539,14 +540,20 @@
 
   function triggerRefresh(options) {
     const forceFullReload = Boolean(options && options.forceFullReload);
+    const now = Date.now();
+    if (!forceFullReload && now < refreshCooldownUntil) {
+      return { action: 'cooldown', flushedCount: 0 };
+    }
 
     if (forceFullReload || settings.refreshMode === 'reload' || activeSockets.size === 0 || hasAnyOverflow()) {
+      refreshCooldownUntil = now + 500;
       performPageReload();
       return { action: 'reload', flushedCount: 0 };
     }
 
     const pendingBefore = getTotalPendingCount();
     if (pendingBefore > 0) {
+      refreshCooldownUntil = now + 500;
       lastEmptyRefreshAt = 0;
       const doFlush = () => {
         const { totalFlushed } = flushAllBuffers();
@@ -562,8 +569,8 @@
       };
     }
 
-    const now = Date.now();
     if (now - lastEmptyRefreshAt < 4000) {
+      refreshCooldownUntil = now + 500;
       lastEmptyRefreshAt = 0;
       performPageReload();
       return { action: 'reload', flushedCount: 0 };
@@ -653,7 +660,30 @@
     }
   }
 
+  function syncOverscrollOverride() {
+    const doc = pageWindow.document;
+    if (!doc || typeof doc.getElementById !== 'function' || typeof doc.createElement !== 'function') {
+      return;
+    }
+    const styleId = 'mmr-overscroll-override';
+    const existing = doc.getElementById(styleId);
+    const shouldBlockNative = Boolean(settings.enabled && settings.enableTouchPull);
+
+    if (shouldBlockNative && !existing) {
+      const style = doc.createElement('style');
+      style.id = styleId;
+      style.textContent = 'html, body { overscroll-behavior-y: contain !important; }';
+      const parent = doc.head || doc.documentElement;
+      if (parent && typeof parent.appendChild === 'function') {
+        parent.appendChild(style);
+      }
+    } else if (!shouldBlockNative && existing && existing.parentNode) {
+      existing.parentNode.removeChild(existing);
+    }
+  }
+
   function renderUI() {
+    syncOverscrollOverride();
     if (!ui.mounted) return;
     const pending = getTotalPendingCount();
 
@@ -1253,7 +1283,10 @@
     if (!pageWindow.addEventListener) return;
 
     // --- Touch Pull-to-Refresh (iOS Safari & Android Firefox) ---
+    // Runs in capture phase and stops propagation once a downward pull at top is confirmed,
+    // overriding Misskey's built-in pull-to-refresh so the two never interfere.
     let touchActive = false;
+    let pullIntercepted = false;
     let touchStartX = 0;
     let touchStartY = 0;
     let touchPullDist = 0;
@@ -1265,18 +1298,22 @@
         if (!settings.enableTouchPull) return;
         if (!e.touches || e.touches.length !== 1) {
           touchActive = false;
+          pullIntercepted = false;
           return;
         }
         if (isIgnoredTarget(e.target)) {
           touchActive = false;
+          pullIntercepted = false;
           return;
         }
         touchScrollEl = findScrollContainer(e.target);
         if (!isAtTop(touchScrollEl)) {
           touchActive = false;
+          pullIntercepted = false;
           return;
         }
         touchActive = true;
+        pullIntercepted = false;
         touchStartX = e.touches[0].clientX;
         touchStartY = e.touches[0].clientY;
         touchPullDist = 0;
@@ -1290,6 +1327,7 @@
         if (!touchActive || !settings.enableTouchPull) return;
         if (!e.touches || e.touches.length !== 1) {
           touchActive = false;
+          pullIntercepted = false;
           setPullIndicator(false, 0, '');
           return;
         }
@@ -1301,32 +1339,50 @@
             setPullIndicator(false, 0, '');
           }
           touchActive = false;
+          pullIntercepted = false;
           touchPullDist = 0;
           return;
         }
 
-        if (dy > 10) {
+        if (dy > 8) {
+          pullIntercepted = true;
           touchPullDist = dy;
           const { touchPx } = getThresholds();
           const progress = Math.min(1, dy / touchPx);
           setPullIndicator(true, progress, getPullLabel(progress, false));
 
-          // In smart flush mode, prevent native browser full-page pull-to-refresh
-          // so we can smoothly flush buffered notes without a full reload.
-          if (settings.refreshMode === 'smart' && e.cancelable) {
+          // Override both browser native pull-to-refresh and Misskey's built-in pull-to-refresh
+          if (e.cancelable && typeof e.preventDefault === 'function') {
             e.preventDefault();
+          }
+          if (typeof e.stopImmediatePropagation === 'function') {
+            e.stopImmediatePropagation();
+          }
+          if (typeof e.stopPropagation === 'function') {
+            e.stopPropagation();
           }
         }
       },
       { passive: false, capture: true }
     );
 
-    const endTouch = () => {
+    const endTouch = (e) => {
       if (!touchActive) return;
       const dist = touchPullDist;
+      const wasIntercepted = pullIntercepted;
       touchActive = false;
+      pullIntercepted = false;
       touchPullDist = 0;
       setPullIndicator(false, 0, '');
+
+      if (wasIntercepted) {
+        if (e && typeof e.stopImmediatePropagation === 'function') {
+          e.stopImmediatePropagation();
+        }
+        if (e && typeof e.stopPropagation === 'function') {
+          e.stopPropagation();
+        }
+      }
 
       const { touchPx } = getThresholds();
       if (dist >= touchPx) {
@@ -1334,12 +1390,43 @@
       }
     };
 
-    pageWindow.addEventListener('touchend', endTouch, { passive: true, capture: true });
-    pageWindow.addEventListener('touchcancel', () => {
-      touchActive = false;
-      touchPullDist = 0;
-      setPullIndicator(false, 0, '');
-    }, { passive: true, capture: true });
+    pageWindow.addEventListener('touchend', endTouch, { passive: false, capture: true });
+    pageWindow.addEventListener(
+      'touchcancel',
+      (e) => {
+        if (pullIntercepted && e) {
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        }
+        touchActive = false;
+        pullIntercepted = false;
+        touchPullDist = 0;
+        setPullIndicator(false, 0, '');
+      },
+      { passive: true, capture: true }
+    );
+
+    // Block Misskey's pointer-based pull-to-refresh handlers while our touch pull is active
+    pageWindow.addEventListener(
+      'pointermove',
+      (e) => {
+        if (pullIntercepted) {
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        }
+      },
+      { passive: true, capture: true }
+    );
+    pageWindow.addEventListener(
+      'pointerup',
+      (e) => {
+        if (pullIntercepted) {
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        }
+      },
+      { passive: true, capture: true }
+    );
 
     // --- Wheel / Trackpad Overscroll at Top (Desktop Scroll-to-Refresh) ---
     let wheelAccum = 0;
