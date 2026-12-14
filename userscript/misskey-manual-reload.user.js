@@ -2,7 +2,7 @@
 // @name         Misskey Manual Reload
 // @name:ja      Misskey 手動更新 (リアルタイム更新停止)
 // @namespace    https://github.com/yomiplush/misskey-manual-reload
-// @version      1.1.1
+// @version      1.2.0
 // @description  Stop real-time timeline updates on Misskey.io and refresh manually via swipe/pull, drag, or scroll. Accessibility tool for neurodivergent users.
 // @description:ja misskey.io のリアルタイム更新を止め、スワイプ・ドラッグ・スクロールで手動更新するアクセシビリティスクリプト（iOS Userscripts / Android Firefox Tampermonkey 対応）
 // @author       YomiPlush
@@ -65,6 +65,7 @@
     showPendingCount: true,
     showFloatingBar: true,
     dodgeOnHover: true,
+    fadeTransition: true,
     enableTouchPull: true,
     enableWheelReload: true,
     sensitivity: 'medium', // 'low' | 'medium' | 'high'
@@ -98,6 +99,7 @@
       settingShowCount: '新着件数を表示する',
       settingShowBar: '上部の操作バーを表示する',
       settingDodgeOnHover: 'マウスオーバーで左右によける',
+      settingFadeTransition: '更新時にフェード演出を使う',
       settingTouchPull: 'スワイプ（下に引く）で更新',
       settingWheelReload: '最上部での上スクロールで更新',
       settingSensitivity: '操作の感度',
@@ -129,6 +131,7 @@
       settingShowCount: 'Show pending note count',
       settingShowBar: 'Show floating control bar',
       settingDodgeOnHover: 'Move bar to opposite side on hover',
+      settingFadeTransition: 'Fade timeline out/in on refresh',
       settingTouchPull: 'Swipe / pull down to refresh',
       settingWheelReload: 'Scroll up at top to refresh',
       settingSensitivity: 'Gesture sensitivity',
@@ -170,6 +173,9 @@
     }
     if (typeof raw.dodgeOnHover === 'boolean') {
       merged.dodgeOnHover = raw.dodgeOnHover;
+    }
+    if (typeof raw.fadeTransition === 'boolean') {
+      merged.fadeTransition = raw.fadeTransition;
     }
     if (typeof raw.enableTouchPull === 'boolean') {
       merged.enableTouchPull = raw.enableTouchPull;
@@ -431,6 +437,82 @@
 
   let lastEmptyRefreshAt = 0;
   let toastTimer = null;
+  let isFadeTransitioning = false;
+
+  const FADE_OUT_MS = 140;
+  const FADE_IN_MS = 220;
+
+  function prefersReducedMotion() {
+    try {
+      return Boolean(
+        pageWindow.matchMedia &&
+          pageWindow.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function findTimelineElement() {
+    const doc = pageWindow.document;
+    if (!doc || typeof doc.querySelector !== 'function') return null;
+    return doc.querySelector('main, [role="main"], #misskey_app');
+  }
+
+  function runWithFadeTransition(onMidpoint, options) {
+    const reloadAfterFadeOut = Boolean(options && options.reloadAfterFadeOut);
+    const el = settings.fadeTransition && !prefersReducedMotion() ? findTimelineElement() : null;
+
+    if (!el || !el.style || isFadeTransitioning) {
+      return onMidpoint();
+    }
+
+    isFadeTransitioning = true;
+    const prevTransition = el.style.transition;
+    const prevOpacity = el.style.opacity;
+
+    el.style.transition = `opacity ${FADE_OUT_MS}ms ease-out`;
+    el.style.opacity = '0';
+
+    pageWindow.setTimeout(() => {
+      try {
+        onMidpoint();
+      } finally {
+        if (reloadAfterFadeOut) {
+          isFadeTransitioning = false;
+          return;
+        }
+        const fadeIn = () => {
+          el.style.transition = `opacity ${FADE_IN_MS}ms ease-in`;
+          el.style.opacity = prevOpacity || '1';
+          pageWindow.setTimeout(() => {
+            el.style.transition = prevTransition;
+            el.style.opacity = prevOpacity;
+            isFadeTransitioning = false;
+          }, FADE_IN_MS + 20);
+        };
+        if (typeof pageWindow.requestAnimationFrame === 'function') {
+          pageWindow.requestAnimationFrame(fadeIn);
+        } else {
+          pageWindow.setTimeout(fadeIn, 16);
+        }
+      }
+    }, FADE_OUT_MS + 10);
+
+    return null;
+  }
+
+  function performPageReload() {
+    showToast(t.reloading);
+    runWithFadeTransition(
+      () => {
+        if (pageWindow.location && typeof pageWindow.location.reload === 'function') {
+          pageWindow.location.reload();
+        }
+      },
+      { reloadAfterFadeOut: true }
+    );
+  }
 
   function flushAllBuffers() {
     let totalFlushed = 0;
@@ -448,27 +530,31 @@
     const forceFullReload = Boolean(options && options.forceFullReload);
 
     if (forceFullReload || settings.refreshMode === 'reload' || activeSockets.size === 0 || hasAnyOverflow()) {
-      showToast(t.reloading);
-      if (pageWindow.location && typeof pageWindow.location.reload === 'function') {
-        pageWindow.location.reload();
-      }
+      performPageReload();
       return { action: 'reload', flushedCount: 0 };
     }
 
-    const { totalFlushed } = flushAllBuffers();
-    if (totalFlushed > 0) {
+    const pendingBefore = getTotalPendingCount();
+    if (pendingBefore > 0) {
       lastEmptyRefreshAt = 0;
-      showToast(t.loadedNotes(totalFlushed));
-      return { action: 'flush', flushedCount: totalFlushed };
+      const doFlush = () => {
+        const { totalFlushed } = flushAllBuffers();
+        if (totalFlushed > 0) {
+          showToast(t.loadedNotes(totalFlushed));
+        }
+        return totalFlushed;
+      };
+      const immediateCount = runWithFadeTransition(doFlush);
+      return {
+        action: 'flush',
+        flushedCount: typeof immediateCount === 'number' ? immediateCount : pendingBefore,
+      };
     }
 
     const now = Date.now();
     if (now - lastEmptyRefreshAt < 4000) {
       lastEmptyRefreshAt = 0;
-      showToast(t.reloading);
-      if (pageWindow.location && typeof pageWindow.location.reload === 'function') {
-        pageWindow.location.reload();
-      }
+      performPageReload();
       return { action: 'reload', flushedCount: 0 };
     }
 
@@ -607,6 +693,7 @@
     setChecked('mmr-show-count', settings.showPendingCount);
     setChecked('mmr-show-bar', settings.showFloatingBar);
     setChecked('mmr-dodge-hover', settings.dodgeOnHover);
+    setChecked('mmr-fade-transition', settings.fadeTransition);
     setChecked('mmr-touch-pull', settings.enableTouchPull);
     setChecked('mmr-wheel-reload', settings.enableWheelReload);
     setValue('mmr-sensitivity', settings.sensitivity);
@@ -984,6 +1071,10 @@
           <input type="checkbox" id="mmr-dodge-hover" />
         </div>
         <div class="mmr-row">
+          <label for="mmr-fade-transition">${t.settingFadeTransition}</label>
+          <input type="checkbox" id="mmr-fade-transition" />
+        </div>
+        <div class="mmr-row">
           <label for="mmr-touch-pull">${t.settingTouchPull}</label>
           <input type="checkbox" id="mmr-touch-pull" />
         </div>
@@ -1089,6 +1180,7 @@
     bindCheckbox('mmr-show-count', 'showPendingCount');
     bindCheckbox('mmr-show-bar', 'showFloatingBar');
     bindCheckbox('mmr-dodge-hover', 'dodgeOnHover');
+    bindCheckbox('mmr-fade-transition', 'fadeTransition');
     bindCheckbox('mmr-touch-pull', 'enableTouchPull');
     bindCheckbox('mmr-wheel-reload', 'enableWheelReload');
     bindSelect('mmr-sensitivity', 'sensitivity');

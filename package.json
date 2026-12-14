@@ -1,6 +1,6 @@
 {
   "name": "misskey-manual-reload",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Stop real-time timeline updates on Misskey.io and refresh manually via pull/swipe, drag, or scroll — accessibility browser extension & userscript for iOS and Android.",
   "type": "module",
   "scripts": {

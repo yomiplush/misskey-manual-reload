@@ -394,3 +394,34 @@ test('hovering floating bar moves it from right to left and back to right', asyn
   assert.equal(env.api.handleBarHover({ pointerType: 'mouse', shiftKey: false }), false);
   assert.equal(env.api.getState().barSide, 'right');
 });
+
+test('timeline fades out, flushes buffered notes at midpoint, then fades back in', async () => {
+  const env = createMockEnvironment();
+  const mockMain = { style: { opacity: '', transition: '' } };
+  env.window.document.querySelector = (sel) => (sel.includes('main') ? mockMain : null);
+
+  const ws = new env.window.WebSocket('wss://misskey.io/streaming?i=tok');
+  const received = [];
+  ws.addEventListener('message', (e) => received.push(JSON.parse(e.data)));
+
+  ws.send(JSON.stringify({ type: 'connect', body: { channel: 'homeTimeline', id: '20' } }));
+  ws._emitFromServer({ type: 'channel', body: { id: '20', type: 'note', body: { id: 'fade-1' } } });
+
+  const res = env.api.triggerRefresh();
+  assert.equal(res.action, 'flush');
+  assert.equal(res.flushedCount, 1);
+  // Immediately after trigger: faded out, note not flushed yet
+  assert.equal(mockMain.style.opacity, '0');
+  assert.equal(received.length, 0);
+
+  // After fade-out midpoint (~160ms): note is flushed while faded out, fade-in starts
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(received.length, 1);
+  assert.equal(received[0].body.body.id, 'fade-1');
+  assert.equal(mockMain.style.opacity, '1');
+
+  // After fade-in completes (~260ms more): inline styles are cleaned up
+  await new Promise((r) => setTimeout(r, 280));
+  assert.equal(mockMain.style.opacity, '');
+  assert.equal(mockMain.style.transition, '');
+});

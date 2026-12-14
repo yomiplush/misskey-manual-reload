@@ -17,6 +17,7 @@
     showPendingCount: document.getElementById('opt-show-count'),
     showFloatingBar: document.getElementById('opt-show-bar'),
     dodgeOnHover: document.getElementById('opt-dodge-hover'),
+    fadeTransition: document.getElementById('opt-fade-transition'),
     enableTouchPull: document.getElementById('opt-touch-pull'),
     enableWheelReload: document.getElementById('opt-wheel-reload'),
     sensitivity: document.getElementById('opt-sensitivity'),
@@ -74,6 +75,7 @@
     fields.showPendingCount.checked = Boolean(s.showPendingCount);
     fields.showFloatingBar.checked = Boolean(s.showFloatingBar);
     fields.dodgeOnHover.checked = Boolean(s.dodgeOnHover);
+    fields.fadeTransition.checked = Boolean(s.fadeTransition);
     fields.enableTouchPull.checked = Boolean(s.enableTouchPull);
     fields.enableWheelReload.checked = Boolean(s.enableWheelReload);
     fields.sensitivity.value = s.sensitivity;
