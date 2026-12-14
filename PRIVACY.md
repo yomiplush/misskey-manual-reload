@@ -16,8 +16,8 @@
 
 ### 3. 通信および権限の利用目的
 - **外部サーバーとの通信**: 本拡張機能・スクリプトは、外部サーバーへのリクエストを一切行いません。
-- **対応サイトの自動判定と WebSocket 制御**: Misskey や Sharkey などの分散型 SNS（Fediverse）は任意のドメインで運用されているため、`https://*/*` で読み込みますが、Misskey / Sharkey 系のインスタンス（アプリ要素や `/streaming` WebSocket プロトコル）を検出した場合にのみ有効化されます。非対応の一般ウェブサイトでは UI・ジェスチャー・通信のいずれにも一切干渉しません。
-- **`activeTab` 権限**: ツールバーの拡張機能アイコンをクリックした際、現在開いている Misskey / Sharkey タブの設定状態を取得・変更および手動更新を実行するためだけに使用します。
+- **ホスト権限なし（オンデマンド・サイト別許可）**: ブラウザ拡張機能はインストール時にホスト権限を一切要求しません。ユーザーが Misskey / Sharkey 等のサイト上でツールバーアイコンをクリックし「このサイトで有効化」を押したときに限り、そのドメイン単独のオプション権限を要求して `scripting` API でスクリプトを登録します。未許可のウェブサイトには一切アクセスしません。
+- **`activeTab` / `scripting` 権限**: ツールバーのアイコンをクリックした現在のタブのドメインを確認し、ユーザーが明示的に有効化した Misskey / Sharkey ドメインに対してのみ手動更新スクリプトを登録・制御するために使用します。
 
 ### 4. 第三者への提供・販売
 データを収集しないため、第三者への提供・販売・共有は一切行いません。
@@ -38,8 +38,8 @@ Your extension settings (manual mode toggle, refresh method, gesture sensitivity
 
 ### 3. Network Activity & Permissions
 - **No external requests**: This extension makes zero network requests to any external or third-party servers.
-- **Misskey / Fork auto-detection & local WebSocket buffering**: Because Misskey, Sharkey, Firefish, CherryPick, and other Fediverse forks are self-hosted on arbitrary HTTPS domains, content scripts match `https://*/*` but remain completely dormant on non-Misskey websites. Features activate only after detecting a Misskey/fork instance (via app markers or its `/streaming` WebSocket protocol), locally buffering timeline `note` events until you manually refresh.
-- **`activeTab` permission**: Used exclusively when you click the extension toolbar icon to read/update your preferences or trigger a manual refresh on the currently active Misskey/Sharkey tab.
+- **No install-time host permissions (per-site opt-in)**: The browser extension requests zero host permissions at install time. Only when you explicitly click "Enable on this site" in the toolbar popup on a Misskey, Sharkey, or fork instance does it request optional permission for that single domain and register the manual-reload script via `chrome.scripting`. It never accesses any other website.
+- **`activeTab` & `scripting` permissions**: Used only when you click the toolbar icon to identify the current tab's domain, register/unregister the manual-reload script for domains you explicitly enable, and communicate with the active tab to read/update your local preferences.
 
 ### 4. Third-Party Sharing
 Because no user data is collected, no data is ever shared with or sold to third parties.

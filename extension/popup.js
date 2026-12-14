@@ -10,7 +10,7 @@
         if (localized) return localized;
       }
     } catch {
-      // Fallback to default text
+      // Fallback
     }
     return fallback || key;
   }
@@ -32,8 +32,15 @@
 
   const badge = document.getElementById('status-badge');
   const notice = document.getElementById('inactive-notice');
+  const siteSetup = document.getElementById('site-setup');
+  const siteHostEl = document.getElementById('site-host');
+  const reloadNeeded = document.getElementById('reload-needed');
   const controls = document.getElementById('controls');
 
+  const btnEnableSite = document.getElementById('btn-enable-site');
+  const btnDisableSite = document.getElementById('btn-disable-site');
+  const btnDisableSiteAlt = document.getElementById('btn-disable-site-alt');
+  const btnReloadActivate = document.getElementById('btn-reload-activate');
   const btnRefresh = document.getElementById('btn-refresh');
   const btnFullReload = document.getElementById('btn-full-reload');
 
@@ -51,43 +58,163 @@
   };
 
   let activeTabId = null;
+  let activeHost = null;
+  let activeOriginPattern = null;
 
-  function queryActiveTab() {
-    return new Promise((resolve) => {
-      extApi.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        resolve(tabs && tabs[0] ? tabs[0] : null);
-      });
-    });
+  function toScriptIds(host) {
+    const safe = host.toLowerCase().replace(/[^a-z0-9.-]/g, '_');
+    return {
+      mainId: `mmr-main-${safe}`,
+      bridgeId: `mmr-bridge-${safe}`,
+    };
   }
 
-  function sendTabMessage(tabId, message) {
-    return new Promise((resolve) => {
+  function callApi(fn, ...args) {
+    return new Promise((resolve, reject) => {
       try {
-        extApi.tabs.sendMessage(tabId, message, (response) => {
+        let settled = false;
+        const cb = (res) => {
+          if (settled) return;
+          settled = true;
           if (extApi.runtime && extApi.runtime.lastError) {
-            resolve(null);
-            return;
+            reject(new Error(extApi.runtime.lastError.message));
+          } else {
+            resolve(res);
           }
-          resolve(response || null);
-        });
-      } catch {
-        resolve(null);
+        };
+        const maybePromise = fn(...args, cb);
+        if (maybePromise && typeof maybePromise.then === 'function') {
+          maybePromise.then(
+            (res) => {
+              if (!settled) {
+                settled = true;
+                resolve(res);
+              }
+            },
+            (err) => {
+              if (!settled) {
+                settled = true;
+                reject(err);
+              }
+            }
+          );
+        }
+      } catch (err) {
+        reject(err);
       }
     });
   }
 
-  function renderState(state) {
-    if (!state || !state.active || !state.settings) {
-      badge.textContent = msg('statusOff', 'OFF');
-      badge.dataset.active = 'false';
-      notice.hidden = false;
-      controls.hidden = true;
-      return;
+  async function isOriginRegistered(host) {
+    try {
+      const { mainId } = toScriptIds(host);
+      const scripts = await callApi(
+        extApi.scripting.getRegisteredContentScripts.bind(extApi.scripting),
+        { ids: [mainId] }
+      );
+      return Array.isArray(scripts) && scripts.length > 0;
+    } catch {
+      return false;
     }
+  }
 
+  async function enableForCurrentSite() {
+    if (!activeHost || !activeOriginPattern) return;
+    try {
+      const granted = await callApi(
+        extApi.permissions.request.bind(extApi.permissions),
+        { origins: [activeOriginPattern] }
+      );
+      if (!granted) return;
+
+      const { mainId, bridgeId } = toScriptIds(activeHost);
+      try {
+        await callApi(
+          extApi.scripting.unregisterContentScripts.bind(extApi.scripting),
+          { ids: [mainId, bridgeId] }
+        );
+      } catch {
+        // Not registered yet
+      }
+
+      await callApi(
+        extApi.scripting.registerContentScripts.bind(extApi.scripting),
+        [
+          {
+            id: mainId,
+            matches: [activeOriginPattern],
+            js: ['content-main.js'],
+            runAt: 'document_start',
+            world: 'MAIN',
+            persistAcrossSessions: true,
+          },
+          {
+            id: bridgeId,
+            matches: [activeOriginPattern],
+            js: ['content-bridge.js'],
+            runAt: 'document_start',
+            world: 'ISOLATED',
+            persistAcrossSessions: true,
+          },
+        ]
+      );
+
+      if (activeTabId != null) {
+        await callApi(extApi.tabs.reload.bind(extApi.tabs), activeTabId);
+      }
+      window.close();
+    } catch {
+      // Ignore user cancellation
+    }
+  }
+
+  async function disableForCurrentSite() {
+    if (!activeHost || !activeOriginPattern) return;
+    try {
+      const { mainId, bridgeId } = toScriptIds(activeHost);
+      try {
+        await callApi(
+          extApi.scripting.unregisterContentScripts.bind(extApi.scripting),
+          { ids: [mainId, bridgeId] }
+        );
+      } catch {
+        // Ignore
+      }
+      try {
+        await callApi(
+          extApi.permissions.remove.bind(extApi.permissions),
+          { origins: [activeOriginPattern] }
+        );
+      } catch {
+        // Ignore
+      }
+      if (activeTabId != null) {
+        await callApi(extApi.tabs.reload.bind(extApi.tabs), activeTabId);
+      }
+      window.close();
+    } catch {
+      // Ignore
+    }
+  }
+
+  async function sendTabMessage(tabId, message) {
+    try {
+      return await callApi(extApi.tabs.sendMessage.bind(extApi.tabs), tabId, message);
+    } catch {
+      return null;
+    }
+  }
+
+  function showSection(section) {
+    notice.hidden = section !== 'inactive';
+    siteSetup.hidden = section !== 'setup';
+    reloadNeeded.hidden = section !== 'reload';
+    controls.hidden = section !== 'controls';
+  }
+
+  function renderControls(state) {
     const s = state.settings;
-    notice.hidden = true;
-    controls.hidden = false;
+    showSection('controls');
 
     const pendingText =
       s.enabled && s.showPendingCount && state.pendingCount > 0
@@ -111,9 +238,29 @@
   }
 
   async function refreshPopupState() {
-    if (activeTabId == null) return;
+    if (activeTabId == null || !activeHost) {
+      badge.textContent = msg('statusOff', 'OFF');
+      badge.dataset.active = 'false';
+      showSection('inactive');
+      return;
+    }
+
     const res = await sendTabMessage(activeTabId, { type: 'getState' });
-    renderState(res && res.ok ? res.state : null);
+    if (res && res.ok && res.state && res.state.active && res.state.settings) {
+      renderControls(res.state);
+      return;
+    }
+
+    const registered = await isOriginRegistered(activeHost);
+    badge.textContent = msg('statusOff', 'OFF');
+    badge.dataset.active = 'false';
+
+    if (registered) {
+      showSection('reload');
+    } else {
+      siteHostEl.textContent = activeHost;
+      showSection('setup');
+    }
   }
 
   async function pushSetting(partial) {
@@ -129,6 +276,16 @@
     });
   });
 
+  btnEnableSite.addEventListener('click', enableForCurrentSite);
+  btnDisableSite.addEventListener('click', disableForCurrentSite);
+  btnDisableSiteAlt.addEventListener('click', disableForCurrentSite);
+  btnReloadActivate.addEventListener('click', async () => {
+    if (activeTabId != null) {
+      await callApi(extApi.tabs.reload.bind(extApi.tabs), activeTabId);
+      window.close();
+    }
+  });
+
   btnRefresh.addEventListener('click', async () => {
     if (activeTabId == null) return;
     await sendTabMessage(activeTabId, { type: 'refresh', forceFullReload: false });
@@ -141,12 +298,26 @@
     window.close();
   });
 
-  queryActiveTab().then((tab) => {
-    if (!tab || tab.id == null) {
-      renderState(null);
-      return;
-    }
-    activeTabId = tab.id;
-    refreshPopupState();
-  });
+  callApi(extApi.tabs.query.bind(extApi.tabs), { active: true, currentWindow: true })
+    .then((tabs) => {
+      const tab = tabs && tabs[0];
+      if (!tab || tab.id == null || !tab.url) {
+        refreshPopupState();
+        return;
+      }
+      try {
+        const parsed = new URL(tab.url);
+        if (parsed.protocol === 'https:') {
+          activeTabId = tab.id;
+          activeHost = parsed.host;
+          activeOriginPattern = `${parsed.origin}/*`;
+        }
+      } catch {
+        // Non-URL tab
+      }
+      refreshPopupState();
+    })
+    .catch(() => {
+      refreshPopupState();
+    });
 })();

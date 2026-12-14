@@ -17,7 +17,19 @@
     "message": "Live"
   },
   "inactiveNotice": {
-    "message": "Open a Misskey / Sharkey tab to use these controls."
+    "message": "Open an HTTPS Misskey / Sharkey tab to enable this extension."
+  },
+  "enableSiteHint": {
+    "message": "Enable manual timeline reload on this site (grants access only to this domain and reloads the tab)."
+  },
+  "btnEnableSite": {
+    "message": "Enable on this site"
+  },
+  "btnDisableSite": {
+    "message": "Disable on this site"
+  },
+  "reloadNeededNotice": {
+    "message": "Enabled on this site. Reload the tab to activate."
   },
   "btnRefreshNow": {
     "message": "Refresh Now"

@@ -2,7 +2,7 @@
 // @name         Misskey Manual Reload
 // @name:ja      Misskey 手動更新 (リアルタイム更新停止)
 // @namespace    https://github.com/yomiplush/misskey-manual-reload
-// @version      1.4.0
+// @version      1.5.0
 // @description  Stop real-time timeline updates on Misskey, Sharkey, and Misskey forks and refresh manually via swipe/pull, drag, or scroll.
 // @description:ja Misskey / Sharkey 等のフォーク全般でリアルタイム更新を止め、スワイプ・ドラッグ・スクロールで手動更新するアクセシビリティスクリプト（iOS Userscripts / Android Firefox Tampermonkey 対応）
 // @author       YomiPlush

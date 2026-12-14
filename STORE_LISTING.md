@@ -14,9 +14,11 @@ Chrome Web ストアのデベロッパーダッシュボードへ提出する際
 
 ### Permission Justifications（権限の理由）
 - **`activeTab`**:
-  > Used only when the user clicks the extension toolbar icon to communicate with the active Misskey or Sharkey tab in order to read/update user preferences and trigger a manual timeline refresh.
-- **Host permissions / Content Script (`https://*/*`)**:
-  > Misskey, Sharkey, Firefish, CherryPick, and other Misskey forks are decentralized Fediverse servers hosted on arbitrary HTTPS domains. The script remains completely dormant on non-Misskey sites and activates only when a Misskey/fork instance is detected, locally buffering incoming timeline WebSocket note events until manual refresh.
+  > Used only when the user clicks the extension toolbar icon to inspect the active tab's hostname and communicate with an enabled Misskey/Sharkey tab to read/update preferences or trigger a manual refresh.
+- **`scripting`**:
+  > Used to dynamically register and unregister the extension's local content scripts (`content-main.js` and `content-bridge.js`) only for the specific Misskey, Sharkey, or fork domain that the user explicitly enables via the popup button. No install-time host permissions are requested.
+- **Host permissions**:
+  > None required at install time (`optional_host_permissions` is used strictly per-domain when the user clicks "Enable on this site").
 - **Remote code**:
   > **No, I am not using remote code.**（すべてのコードがパッケージ内に含まれており、外部スクリプトや `eval` は一切使用していません。）
 

@@ -14,8 +14,28 @@
     </header>
 
     <div id="inactive-notice" class="notice" data-i18n="inactiveNotice" hidden>
-      Open a misskey.io tab to use these controls.
+      Open an HTTPS Misskey / Sharkey tab to enable this extension.
     </div>
+
+    <section id="site-setup" class="site-setup" hidden>
+      <div id="site-host" class="site-host"></div>
+      <p class="notice" data-i18n="enableSiteHint">
+        Enable manual timeline reload on this site (grants access only to this domain and reloads the tab).
+      </p>
+      <button id="btn-enable-site" type="button" class="btn primary full" data-i18n="btnEnableSite">
+        Enable on this site
+      </button>
+    </section>
+
+    <section id="reload-needed" class="site-setup" hidden>
+      <p class="notice" data-i18n="reloadNeededNotice">
+        Enabled on this site. Reload the tab to activate.
+      </p>
+      <div class="action-row">
+        <button id="btn-reload-activate" type="button" class="btn primary" data-i18n="btnFullReload">Reload</button>
+        <button id="btn-disable-site-alt" type="button" class="btn" data-i18n="btnDisableSite">Disable on this site</button>
+      </div>
+    </section>
 
     <section id="controls" class="controls" hidden>
       <div class="action-row">
@@ -79,6 +99,12 @@
           <option value="high" data-i18n="sensHigh">High (light gesture)</option>
         </select>
       </label>
+
+      <div class="footer-actions">
+        <button id="btn-disable-site" type="button" class="btn subtle full" data-i18n="btnDisableSite">
+          Disable on this site
+        </button>
+      </div>
     </section>
   </main>
   <script src="popup.js"></script>

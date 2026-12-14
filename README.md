@@ -54,6 +54,7 @@
   1. `chrome://extensions`（Edge は `edge://extensions`）を開く
   2. 右上の **「デベロッパーモード」** をオン
   3. **「パッケージ化されていない拡張機能を読み込む」** から `extension/` フォルダを選択
+  4. 利用したい Misskey / Sharkey サーバーを開き、ツールバーの拡張機能アイコン → **「このサイトで有効化」** をクリック（インストール時のホスト権限不要で、選んだサイトだけ有効化されます）
 - **Firefox（128以降）**
   1. `about:debugging#/runtime/this-firefox` を開く
   2. **「一時的なアドオンを読み込む」** から `extension/manifest.json` を選択

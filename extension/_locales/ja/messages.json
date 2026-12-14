@@ -17,7 +17,19 @@
     "message": "自動"
   },
   "inactiveNotice": {
-    "message": "Misskey / Sharkey などの対応タブを開いた状態で使用してください。"
+    "message": "Misskey / Sharkey などの HTTPS サイトを開いた状態でアイコンをクリックしてください。"
+  },
+  "enableSiteHint": {
+    "message": "このサイトのみで手動更新を有効化します（このドメインのみ許可を付与し、タブを再読み込みします）。"
+  },
+  "btnEnableSite": {
+    "message": "このサイトで有効化"
+  },
+  "btnDisableSite": {
+    "message": "このサイトで無効化"
+  },
+  "reloadNeededNotice": {
+    "message": "このサイトで有効化済みです。タブを再読み込みすると動作を開始します。"
   },
   "btnRefreshNow": {
     "message": "今すぐ更新"
