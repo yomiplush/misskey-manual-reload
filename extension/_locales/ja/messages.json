@@ -1,0 +1,73 @@
+{
+  "extName": {
+    "message": "Misskey Manual Reload",
+    "description": "拡張機能名"
+  },
+  "extDescription": {
+    "message": "misskey.io のリアルタイム更新を止め、スワイプ・上スクロール・ドラッグ等で自分のタイミングで手動更新できるアクセシビリティ拡張機能です。",
+    "description": "拡張機能の説明（132文字以内）"
+  },
+  "statusOff": {
+    "message": "OFF"
+  },
+  "statusManual": {
+    "message": "手動"
+  },
+  "statusLive": {
+    "message": "自動"
+  },
+  "inactiveNotice": {
+    "message": "misskey.io のタブを開いた状態で使用してください。"
+  },
+  "btnRefreshNow": {
+    "message": "今すぐ更新"
+  },
+  "btnFullReload": {
+    "message": "再読込"
+  },
+  "optEnabled": {
+    "message": "リアルタイム更新を止める"
+  },
+  "optMode": {
+    "message": "更新方法"
+  },
+  "modeSmart": {
+    "message": "新着をそのまま反映（推奨）"
+  },
+  "modeReload": {
+    "message": "ページ全体を再読み込み"
+  },
+  "optPauseReactions": {
+    "message": "リアクション等の変化も止める"
+  },
+  "optShowCount": {
+    "message": "新着件数を表示する"
+  },
+  "optShowBar": {
+    "message": "画面上の操作バーを表示"
+  },
+  "optDodgeHover": {
+    "message": "マウスオーバーで左右によける"
+  },
+  "optFadeTransition": {
+    "message": "更新時にフェード演出を使う"
+  },
+  "optTouchPull": {
+    "message": "スワイプ（下に引く）で更新"
+  },
+  "optWheelReload": {
+    "message": "最上部での上スクロールで更新"
+  },
+  "optSensitivity": {
+    "message": "ジェスチャー感度"
+  },
+  "sensLow": {
+    "message": "低め（誤操作防止）"
+  },
+  "sensMedium": {
+    "message": "標準"
+  },
+  "sensHigh": {
+    "message": "高め（軽い操作）"
+  }
+}

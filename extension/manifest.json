@@ -1,19 +1,24 @@
 {
   "manifest_version": 3,
-  "name": "Misskey Manual Reload",
-  "version": "1.2.2",
-  "description": "Stop real-time timeline updates on Misskey.io and refresh manually via swipe/pull, drag, or scroll. Accessibility tool for neurodivergent users.",
+  "name": "__MSG_extName__",
+  "version": "1.3.0",
+  "description": "__MSG_extDescription__",
+  "default_locale": "en",
+  "minimum_chrome_version": "111",
+  "homepage_url": "https://github.com/yomiplush/misskey-manual-reload",
   "permissions": ["activeTab"],
   "icons": {
     "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "Misskey Manual Reload",
+    "default_title": "__MSG_extName__",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     }
@@ -31,14 +36,5 @@
       "run_at": "document_start",
       "world": "ISOLATED"
     }
-  ],
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "misskey-manual-reload@yomiplush.github.io",
-      "strict_min_version": "128.0"
-    },
-    "gecko_android": {
-      "strict_min_version": "128.0"
-    }
-  }
+  ]
 }

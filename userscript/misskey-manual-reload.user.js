@@ -2,7 +2,7 @@
 // @name         Misskey Manual Reload
 // @name:ja      Misskey 手動更新 (リアルタイム更新停止)
 // @namespace    https://github.com/yomiplush/misskey-manual-reload
-// @version      1.2.2
+// @version      1.3.0
 // @description  Stop real-time timeline updates on Misskey.io and refresh manually via swipe/pull, drag, or scroll. Accessibility tool for neurodivergent users.
 // @description:ja misskey.io のリアルタイム更新を止め、スワイプ・ドラッグ・スクロールで手動更新するアクセシビリティスクリプト（iOS Userscripts / Android Firefox Tampermonkey 対応）
 // @author       YomiPlush

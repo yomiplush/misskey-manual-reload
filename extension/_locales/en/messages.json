@@ -1,0 +1,73 @@
+{
+  "extName": {
+    "message": "Misskey Manual Reload",
+    "description": "Extension name"
+  },
+  "extDescription": {
+    "message": "Pause real-time timeline updates on Misskey.io and refresh manually via pull, scroll, drag, or click. Built for accessibility.",
+    "description": "Extension description (max 132 characters)"
+  },
+  "statusOff": {
+    "message": "OFF"
+  },
+  "statusManual": {
+    "message": "Manual"
+  },
+  "statusLive": {
+    "message": "Live"
+  },
+  "inactiveNotice": {
+    "message": "Open a misskey.io tab to use these controls."
+  },
+  "btnRefreshNow": {
+    "message": "Refresh Now"
+  },
+  "btnFullReload": {
+    "message": "Reload"
+  },
+  "optEnabled": {
+    "message": "Pause real-time timeline updates"
+  },
+  "optMode": {
+    "message": "Refresh method"
+  },
+  "modeSmart": {
+    "message": "Apply buffered notes (recommended)"
+  },
+  "modeReload": {
+    "message": "Full page reload"
+  },
+  "optPauseReactions": {
+    "message": "Also pause live reactions & edits"
+  },
+  "optShowCount": {
+    "message": "Show pending note count"
+  },
+  "optShowBar": {
+    "message": "Show floating control bar"
+  },
+  "optDodgeHover": {
+    "message": "Move bar to opposite side on hover"
+  },
+  "optFadeTransition": {
+    "message": "Fade timeline gently on refresh"
+  },
+  "optTouchPull": {
+    "message": "Swipe / pull down to refresh"
+  },
+  "optWheelReload": {
+    "message": "Scroll up at top to refresh"
+  },
+  "optSensitivity": {
+    "message": "Gesture sensitivity"
+  },
+  "sensLow": {
+    "message": "Low (prevent accidents)"
+  },
+  "sensMedium": {
+    "message": "Medium"
+  },
+  "sensHigh": {
+    "message": "High (light gesture)"
+  }
+}

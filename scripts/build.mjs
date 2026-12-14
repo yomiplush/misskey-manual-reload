@@ -144,17 +144,31 @@ function createIconPng(size) {
 
 const iconsDir = path.join(extensionDir, 'icons');
 fs.mkdirSync(iconsDir, { recursive: true });
-for (const size of [16, 48, 128]) {
+for (const size of [16, 32, 48, 128]) {
   fs.writeFileSync(path.join(iconsDir, `icon${size}.png`), createIconPng(size));
 }
 
-// 4. Validate manifest.json
+// 4. Validate manifest.json & _locales
 const manifest = JSON.parse(fs.readFileSync(path.join(extensionDir, 'manifest.json'), 'utf8'));
 if (manifest.version !== pkg.version) {
   throw new Error(`Manifest version (${manifest.version}) does not match package.json (${pkg.version})`);
+}
+if (!manifest.default_locale) {
+  throw new Error('manifest.json must declare default_locale when using __MSG_*__');
+}
+
+const localesDir = path.join(extensionDir, '_locales');
+for (const locale of fs.readdirSync(localesDir)) {
+  const msgPath = path.join(localesDir, locale, 'messages.json');
+  const messages = JSON.parse(fs.readFileSync(msgPath, 'utf8'));
+  const desc = messages.extDescription && messages.extDescription.message;
+  if (!desc || desc.length > 132) {
+    throw new Error(`Locale "${locale}" extDescription must be 1..132 chars (got ${desc ? desc.length : 0})`);
+  }
 }
 
 console.log(`Built misskey-manual-reload v${pkg.version}:`);
 console.log('  - userscript/misskey-manual-reload.user.js');
 console.log('  - extension/content-main.js');
-console.log('  - extension/icons/icon{16,48,128}.png');
+console.log('  - extension/icons/icon{16,32,48,128}.png');
+console.log('  - validated manifest.json & _locales (en, ja)');

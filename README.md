@@ -86,6 +86,11 @@ npm run build   # userscript と extension/content-main.js を再生成
 npm test        # ユニット・統合テストを実行
 ```
 
+## プライバシー・ストア申請情報 / Privacy & Store Submission
+
+- プライバシーポリシー: [PRIVACY.md](./PRIVACY.md)（データ収集・外部送信なし）
+- Chrome Web ストア提出用テンプレート: [STORE_LISTING.md](./STORE_LISTING.md)
+
 ## License
 
 MIT License — see [LICENSE](./LICENSE).
