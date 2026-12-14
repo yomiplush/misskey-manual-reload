@@ -1,6 +1,6 @@
 {
   "name": "misskey-manual-reload",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Stop real-time timeline updates on Misskey, Sharkey, and Misskey forks and refresh manually via pull/swipe, drag, or scroll.",
   "type": "module",
   "scripts": {

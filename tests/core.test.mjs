@@ -687,3 +687,107 @@ test('detectMisskeyDom recognizes Sharkey meta application-name and modern data-
   env.window.document.visibilityState = 'hidden';
   env.dispatchDocumentEvent('visibilitychange', {});
 });
+
+test('suppresses Misskey visibilitychange auto-reload when switching browser tabs', () => {
+  const env = createMockEnvironment();
+  env.api.activateForMisskey();
+
+  let stopped = false;
+  env.window.document.visibilityState = 'visible';
+  env.dispatchDocumentEvent('visibilitychange', {
+    stopImmediatePropagation() { stopped = true; },
+    stopPropagation() {},
+  });
+  assert.equal(stopped, true, 'visibilitychange stopped in capture phase when manual mode is ON');
+
+  // When manual mode is OFF, visibilitychange passes through normally
+  env.api.updateSettings({ enabled: false });
+  let stoppedWhenOff = false;
+  env.dispatchDocumentEvent('visibilitychange', {
+    stopImmediatePropagation() { stoppedWhenOff = true; },
+    stopPropagation() {},
+  });
+  assert.equal(stoppedWhenOff, false, 'visibilitychange passes through when manual mode is OFF');
+});
+
+test('blocks Misskey background fetchNewer (sinceId) polling while allowing initial load & untilId pagination', async () => {
+  const nativeCalls = [];
+  const env = createMockEnvironment();
+  // Install a mock native fetch before reloading script
+  const storageMap = new Map();
+  const mockWin = {
+    WebSocket: env.window.WebSocket,
+    fetch(url, init) {
+      nativeCalls.push({ url, init });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve([{ id: 'real' }]) });
+    },
+    navigator: { language: 'ja-JP' },
+    scrollY: 0,
+    location: { reload() {} },
+    localStorage: {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => storageMap.set(k, String(v)),
+    },
+    console,
+    setTimeout,
+    clearTimeout,
+    addEventListener() {},
+    removeEventListener() {},
+    postMessage() {},
+    document: { readyState: 'complete', visibilityState: 'visible', addEventListener() {} },
+  };
+  const ctx = vm.createContext({
+    window: mockWin,
+    globalThis: mockWin,
+    Date, Math, JSON, Object, Array, Map, Set, String, Boolean, Number, RegExp, Error, Promise,
+    setTimeout, clearTimeout, console,
+  });
+  vm.runInContext(userscriptCode, ctx);
+  mockWin.__misskeyManualReload.activateForMisskey();
+
+  // 1. Background polling (sinceId) -> blocked, returns []
+  const pollRes = await mockWin.fetch('/api/notes/timeline', {
+    method: 'POST',
+    body: JSON.stringify({ limit: 10, sinceId: 'abc123' }),
+  });
+  assert.deepEqual(Array.from(await pollRes.json()), []);
+  assert.equal(nativeCalls.length, 0, 'background sinceId polling must not hit network');
+
+  // 2. Initial load (no sinceId) -> passes through
+  const initRes = await mockWin.fetch('/api/notes/timeline', {
+    method: 'POST',
+    body: JSON.stringify({ limit: 10 }),
+  });
+  assert.deepEqual(await initRes.json(), [{ id: 'real' }]);
+  assert.equal(nativeCalls.length, 1);
+
+  // 3. Load older notes (untilId) -> passes through
+  const olderRes = await mockWin.fetch('/api/notes/local-timeline', {
+    method: 'POST',
+    body: JSON.stringify({ limit: 10, untilId: 'xyz789' }),
+  });
+  assert.deepEqual(await olderRes.json(), [{ id: 'real' }]);
+  assert.equal(nativeCalls.length, 2);
+});
+
+test('stray wheel events immediately after returning to a browser tab do not trigger reload', () => {
+  const env = createMockEnvironment();
+  const ws = new env.window.WebSocket('wss://misskey.io/streaming?i=tok');
+  const received = [];
+  ws.addEventListener('message', (e) => received.push(JSON.parse(e.data)));
+
+  ws.send(JSON.stringify({ type: 'connect', body: { channel: 'homeTimeline', id: '90' } }));
+  ws._emitFromServer({ type: 'channel', body: { id: '90', type: 'note', body: { id: 'n90' } } });
+
+  // User returns to browser tab (focus)
+  env.dispatchWindowEvent('focus', {});
+
+  // Stray upward wheel events right after tab switch must be ignored during 1.2s grace period
+  const target = { nodeType: 1, closest: () => null, parentElement: null };
+  env.dispatchWindowEvent('wheel', { target, deltaY: -80 });
+  env.dispatchWindowEvent('wheel', { target, deltaY: -80 });
+  env.dispatchWindowEvent('wheel', { target, deltaY: -80 });
+
+  assert.equal(received.length, 0, 'no accidental refresh right after switching back to tab');
+  assert.equal(env.getReloadCount(), 0);
+});

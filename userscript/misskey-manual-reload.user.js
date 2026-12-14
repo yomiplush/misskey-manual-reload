@@ -2,7 +2,7 @@
 // @name         Misskey Manual Reload
 // @name:ja      Misskey 手動更新 (リアルタイム更新停止)
 // @namespace    https://github.com/yomiplush/misskey-manual-reload
-// @version      1.5.0
+// @version      1.5.1
 // @description  Stop real-time timeline updates on Misskey, Sharkey, and Misskey forks and refresh manually via swipe/pull, drag, or scroll.
 // @description:ja Misskey / Sharkey 等のフォーク全般でリアルタイム更新を止め、スワイプ・ドラッグ・スクロールで手動更新するアクセシビリティスクリプト（iOS Userscripts / Android Firefox Tampermonkey 対応）
 // @author       YomiPlush
@@ -68,6 +68,9 @@
 
   const MISSKEY_META_PATTERN =
     /misskey|sharkey|firefish|calckey|cherrypick|foundkey|iceshrimp|catodon|meisskey/i;
+
+  const TIMELINE_API_PATTERN =
+    /\/api\/(?:notes\/(?:timeline|local-timeline|hybrid-timeline|global-timeline|bubble-timeline|user-list-timeline|mentions|[\w-]+-timeline)|antennas\/notes|channels\/timeline|roles\/notes)(?:\?|$)/i;
 
   function isTimelineChannelName(channelName) {
     if (!channelName) return false;
@@ -226,6 +229,8 @@
   }
 
   let settings = loadSettings();
+  let isActivated = false;
+  let gesturesInstalled = false;
 
   function getThresholds() {
     return SENSITIVITY_THRESHOLDS[settings.sensitivity] || SENSITIVITY_THRESHOLDS.medium;
@@ -458,6 +463,62 @@
     } catch {
       Object.defineProperty(pageWindow, 'WebSocket', {
         value: MisskeyManualWebSocket,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+
+  // =========================================================================
+  // 1b. Fetch Polling Interceptor (blocks Misskey background fetchNewer sinceId)
+  // =========================================================================
+
+  const NativeFetch = pageWindow.fetch;
+  if (typeof NativeFetch === 'function') {
+    const wrappedFetch = function misskeyManualFetch(input, init) {
+      if (isActivated && settings.enabled) {
+        try {
+          const url = typeof input === 'string' ? input : input && input.url ? input.url : '';
+          if (TIMELINE_API_PATTERN.test(url)) {
+            const rawBody = init && typeof init.body === 'string' ? init.body : null;
+            if (rawBody) {
+              const parsedBody = safeJsonParse(rawBody);
+              if (
+                parsedBody &&
+                typeof parsedBody === 'object' &&
+                parsedBody.sinceId &&
+                !parsedBody.untilId
+              ) {
+                const ResponseCtor = pageWindow.Response;
+                if (typeof ResponseCtor === 'function') {
+                  return Promise.resolve(
+                    new ResponseCtor('[]', {
+                      status: 200,
+                      headers: { 'Content-Type': 'application/json' },
+                    })
+                  );
+                }
+                return Promise.resolve({
+                  ok: true,
+                  status: 200,
+                  json: () => Promise.resolve([]),
+                  text: () => Promise.resolve('[]'),
+                });
+              }
+            }
+          }
+        } catch {
+          // Fall through to native fetch on any inspection error
+        }
+      }
+      return NativeFetch.apply(this, arguments);
+    };
+
+    try {
+      pageWindow.fetch = wrappedFetch;
+    } catch {
+      Object.defineProperty(pageWindow, 'fetch', {
+        value: wrappedFetch,
         writable: true,
         configurable: true,
       });
@@ -1632,6 +1693,10 @@
     }
 
     function onTabResume() {
+      const now = Date.now();
+      // Grace period after returning to tab so stray trackpad/wheel/touch events never trigger refresh
+      wheelCooldownUntil = Math.max(wheelCooldownUntil, now + 1200);
+      refreshCooldownUntil = Math.max(refreshCooldownUntil, now + 1000);
       resetGestureState();
       cleanupFade();
       const wasEnabled = settings.enabled;
@@ -1653,13 +1718,28 @@
     });
 
     if (pageWindow.document && typeof pageWindow.document.addEventListener === 'function') {
-      pageWindow.document.addEventListener('visibilitychange', () => {
-        if (pageWindow.document.visibilityState === 'hidden') {
-          onTabInterrupt();
-        } else {
-          onTabResume();
-        }
-      });
+      // Capture phase so we suppress Misskey's MkStreamingNotesTimeline visibilitychange
+      // auto-release/reload when switching browser tabs while manual mode is enabled.
+      pageWindow.document.addEventListener(
+        'visibilitychange',
+        (e) => {
+          const isHidden = pageWindow.document.visibilityState === 'hidden';
+          if (isHidden) {
+            onTabInterrupt();
+          } else {
+            onTabResume();
+          }
+          if (isActivated && settings.enabled && e) {
+            if (typeof e.stopImmediatePropagation === 'function') {
+              e.stopImmediatePropagation();
+            }
+            if (typeof e.stopPropagation === 'function') {
+              e.stopPropagation();
+            }
+          }
+        },
+        { capture: true }
+      );
     }
 
     // Sync settings immediately when changed in another misskey.io browser tab
@@ -1697,9 +1777,6 @@
   // =========================================================================
   // 5. Misskey / Sharkey / Fork Auto-Detection & Lazy Activation
   // =========================================================================
-
-  let isActivated = false;
-  let gesturesInstalled = false;
 
   function detectMisskeyDom() {
     const doc = pageWindow.document;
