@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Misskey Manual Reload",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Stop real-time timeline updates on Misskey.io and refresh manually via swipe/pull, drag, or scroll. Accessibility tool for neurodivergent users.",
   "permissions": ["activeTab"],
   "icons": {

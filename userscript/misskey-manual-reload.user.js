@@ -2,7 +2,7 @@
 // @name         Misskey Manual Reload
 // @name:ja      Misskey 手動更新 (リアルタイム更新停止)
 // @namespace    https://github.com/yomiplush/misskey-manual-reload
-// @version      1.2.0
+// @version      1.2.1
 // @description  Stop real-time timeline updates on Misskey.io and refresh manually via swipe/pull, drag, or scroll. Accessibility tool for neurodivergent users.
 // @description:ja misskey.io のリアルタイム更新を止め、スワイプ・ドラッグ・スクロールで手動更新するアクセシビリティスクリプト（iOS Userscripts / Android Firefox Tampermonkey 対応）
 // @author       YomiPlush
@@ -439,8 +439,9 @@
   let toastTimer = null;
   let isFadeTransitioning = false;
 
-  const FADE_OUT_MS = 140;
-  const FADE_IN_MS = 220;
+  const FADE_OUT_MS = 130;
+  const FADE_IN_MS = 200;
+  const FADE_MIN_OPACITY = '0.15';
 
   function prefersReducedMotion() {
     try {
@@ -453,14 +454,49 @@
     }
   }
 
-  function findTimelineElement() {
-    const doc = pageWindow.document;
-    if (!doc || typeof doc.querySelector !== 'function') return null;
-    return doc.querySelector('main, [role="main"], #misskey_app');
+  function isWholePageContainer(el) {
+    if (!el) return true;
+    const tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+    return tag === 'MAIN' || tag === 'BODY' || tag === 'HTML' || el.id === 'misskey_app';
   }
 
-  function runWithFadeTransition(onMidpoint, options) {
-    const reloadAfterFadeOut = Boolean(options && options.reloadAfterFadeOut);
+  function findTimelineElement() {
+    const doc = pageWindow.document;
+    if (!doc) return null;
+
+    if (typeof doc.querySelector === 'function') {
+      const feed = doc.querySelector('[role="feed"]');
+      if (feed && !isWholePageContainer(feed)) return feed;
+    }
+
+    // Locate only the notes list wrapper containing <article> items (never header/tabs/main/page)
+    if (typeof doc.querySelectorAll === 'function') {
+      const articles = doc.querySelectorAll('main article, article');
+      if (articles && articles.length > 0) {
+        const first = articles[0];
+        let parent = first.parentElement;
+        let hops = 0;
+        while (parent && hops < 3 && !isWholePageContainer(parent)) {
+          const count =
+            typeof parent.querySelectorAll === 'function'
+              ? parent.querySelectorAll('article').length
+              : 0;
+          if (count >= 2) {
+            return parent;
+          }
+          parent = parent.parentElement;
+          hops++;
+        }
+        if (first.parentElement && !isWholePageContainer(first.parentElement)) {
+          return first.parentElement;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  function runWithFadeTransition(onMidpoint) {
     const el = settings.fadeTransition && !prefersReducedMotion() ? findTimelineElement() : null;
 
     if (!el || !el.style || isFadeTransitioning) {
@@ -472,16 +508,12 @@
     const prevOpacity = el.style.opacity;
 
     el.style.transition = `opacity ${FADE_OUT_MS}ms ease-out`;
-    el.style.opacity = '0';
+    el.style.opacity = FADE_MIN_OPACITY;
 
     pageWindow.setTimeout(() => {
       try {
         onMidpoint();
       } finally {
-        if (reloadAfterFadeOut) {
-          isFadeTransitioning = false;
-          return;
-        }
         const fadeIn = () => {
           el.style.transition = `opacity ${FADE_IN_MS}ms ease-in`;
           el.style.opacity = prevOpacity || '1';
@@ -504,14 +536,9 @@
 
   function performPageReload() {
     showToast(t.reloading);
-    runWithFadeTransition(
-      () => {
-        if (pageWindow.location && typeof pageWindow.location.reload === 'function') {
-          pageWindow.location.reload();
-        }
-      },
-      { reloadAfterFadeOut: true }
-    );
+    if (pageWindow.location && typeof pageWindow.location.reload === 'function') {
+      pageWindow.location.reload();
+    }
   }
 
   function flushAllBuffers() {

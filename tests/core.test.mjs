@@ -395,10 +395,21 @@ test('hovering floating bar moves it from right to left and back to right', asyn
   assert.equal(env.api.getState().barSide, 'right');
 });
 
-test('timeline fades out, flushes buffered notes at midpoint, then fades back in', async () => {
+test('only timeline notes list fades softly (never whole main/page), flushes at midpoint, then fades back in', async () => {
   const env = createMockEnvironment();
-  const mockMain = { style: { opacity: '', transition: '' } };
-  env.window.document.querySelector = (sel) => (sel.includes('main') ? mockMain : null);
+  const mockMain = { tagName: 'MAIN', style: { opacity: '', transition: '' } };
+  const mockNotesList = {
+    tagName: 'DIV',
+    style: { opacity: '', transition: '' },
+    parentElement: mockMain,
+    querySelectorAll: (sel) => (sel === 'article' ? [{}, {}] : []),
+  };
+  const mockArticle1 = { tagName: 'ARTICLE', parentElement: mockNotesList };
+  const mockArticle2 = { tagName: 'ARTICLE', parentElement: mockNotesList };
+
+  env.window.document.querySelector = () => null;
+  env.window.document.querySelectorAll = (sel) =>
+    sel.includes('article') ? [mockArticle1, mockArticle2] : [];
 
   const ws = new env.window.WebSocket('wss://misskey.io/streaming?i=tok');
   const received = [];
@@ -410,18 +421,19 @@ test('timeline fades out, flushes buffered notes at midpoint, then fades back in
   const res = env.api.triggerRefresh();
   assert.equal(res.action, 'flush');
   assert.equal(res.flushedCount, 1);
-  // Immediately after trigger: faded out, note not flushed yet
-  assert.equal(mockMain.style.opacity, '0');
+  // Immediately after trigger: ONLY notes list fades softly to 0.15; <main> stays untouched
+  assert.equal(mockNotesList.style.opacity, '0.15');
+  assert.equal(mockMain.style.opacity, '');
   assert.equal(received.length, 0);
 
-  // After fade-out midpoint (~160ms): note is flushed while faded out, fade-in starts
-  await new Promise((r) => setTimeout(r, 200));
+  // After fade-out midpoint (~150ms): note is flushed while faded, fade-in starts
+  await new Promise((r) => setTimeout(r, 180));
   assert.equal(received.length, 1);
   assert.equal(received[0].body.body.id, 'fade-1');
-  assert.equal(mockMain.style.opacity, '1');
+  assert.equal(mockNotesList.style.opacity, '1');
 
-  // After fade-in completes (~260ms more): inline styles are cleaned up
-  await new Promise((r) => setTimeout(r, 280));
-  assert.equal(mockMain.style.opacity, '');
-  assert.equal(mockMain.style.transition, '');
+  // After fade-in completes (~240ms more): inline styles are cleaned up
+  await new Promise((r) => setTimeout(r, 260));
+  assert.equal(mockNotesList.style.opacity, '');
+  assert.equal(mockNotesList.style.transition, '');
 });
