@@ -1,0 +1,1219 @@
+// Auto-generated from src/core.js by scripts/build.mjs — do not edit directly.
+
+/**
+ * Misskey Manual Reload — Core Script
+ *
+ * Stops real-time timeline streaming updates on Misskey (e.g. misskey.io)
+ * and lets the user manually refresh via pull/swipe down, scroll up at top,
+ * drag handle, or tap/click.
+ *
+ * Designed with accessibility for neurodivergent users in mind:
+ * - Zero involuntary timeline movement or layout shifts while reading
+ * - Calm, low-stimulation UI that respects prefers-reduced-motion & Misskey theme
+ * - Full user control over refresh method, pending count visibility, and gestures
+ */
+(function initMisskeyManualReload(globalScope) {
+  'use strict';
+
+  const pageWindow =
+    typeof unsafeWindow !== 'undefined' && unsafeWindow
+      ? unsafeWindow
+      : globalScope;
+
+  if (!pageWindow || pageWindow.__misskeyManualReloadInstalled) {
+    return;
+  }
+  pageWindow.__misskeyManualReloadInstalled = true;
+
+  const STORAGE_KEY = 'misskey_manual_reload_settings_v1';
+  const BRIDGE_SOURCE_TO_PAGE = 'misskey-manual-reload:to-page';
+  const BRIDGE_SOURCE_FROM_PAGE = 'misskey-manual-reload:from-page';
+  const MAX_BUFFER_SIZE = 200;
+
+  const TIMELINE_CHANNELS = new Set([
+    'homeTimeline',
+    'localTimeline',
+    'hybridTimeline',
+    'globalTimeline',
+    'userList',
+    'hashtag',
+    'roleTimeline',
+    'antenna',
+    'channel',
+  ]);
+
+  const DEFAULT_SETTINGS = Object.freeze({
+    enabled: true,
+    refreshMode: 'smart', // 'smart' (flush buffer, fallback reload) | 'reload' (always location.reload)
+    pauseNoteUpdated: false,
+    showPendingCount: true,
+    showFloatingBar: true,
+    enableTouchPull: true,
+    enableWheelReload: true,
+    sensitivity: 'medium', // 'low' | 'medium' | 'high'
+  });
+
+  const SENSITIVITY_THRESHOLDS = Object.freeze({
+    low: { touchPx: 110, wheelPx: 300 },
+    medium: { touchPx: 75, wheelPx: 190 },
+    high: { touchPx: 50, wheelPx: 120 },
+  });
+
+  const I18N = {
+    ja: {
+      paused: '手動更新',
+      live: '自動更新中',
+      reloadNow: '更新',
+      settings: '設定',
+      pullToRefresh: '下に引いて更新',
+      scrollToRefresh: '上にスクロールして更新',
+      releaseToRefresh: '離して更新',
+      reloading: '再読み込み中…',
+      loadedNotes: (n) => `${n}件の新着を表示しました`,
+      noNewNotes: '新着はありません（もう一度で再読込）',
+      pendingCount: (n) => `+${n}`,
+      pendingDetail: (n) => `（新着 ${n}件）`,
+      settingEnabled: 'リアルタイム更新を止める',
+      settingMode: '更新方法',
+      modeSmart: '新着をそのまま反映（推奨）',
+      modeReload: 'ページ全体を再読み込み',
+      settingPauseReactions: 'リアクション等のリアルタイム変化も止める',
+      settingShowCount: '新着件数を表示する',
+      settingShowBar: '上部の操作バーを表示する',
+      settingTouchPull: 'スワイプ（下に引く）で更新',
+      settingWheelReload: '最上部での上スクロールで更新',
+      settingSensitivity: '操作の感度',
+      sensLow: '低め（誤操作防止）',
+      sensMedium: '標準',
+      sensHigh: '高め（軽い操作）',
+      fullReloadBtn: 'ページを再読み込み',
+      close: '閉じる',
+      dragHint: 'クリックまたは下にドラッグで更新',
+    },
+    en: {
+      paused: 'Manual',
+      live: 'Live',
+      reloadNow: 'Refresh',
+      settings: 'Settings',
+      pullToRefresh: 'Pull down to refresh',
+      scrollToRefresh: 'Scroll up to refresh',
+      releaseToRefresh: 'Release to refresh',
+      reloading: 'Reloading…',
+      loadedNotes: (n) => `Loaded ${n} new ${n === 1 ? 'note' : 'notes'}`,
+      noNewNotes: 'No new notes (pull again to reload)',
+      pendingCount: (n) => `+${n}`,
+      pendingDetail: (n) => ` (${n} new)`,
+      settingEnabled: 'Pause real-time timeline updates',
+      settingMode: 'Refresh method',
+      modeSmart: 'Apply buffered notes (recommended)',
+      modeReload: 'Full page reload',
+      settingPauseReactions: 'Also pause live reactions & edits',
+      settingShowCount: 'Show pending note count',
+      settingShowBar: 'Show floating control bar',
+      settingTouchPull: 'Swipe / pull down to refresh',
+      settingWheelReload: 'Scroll up at top to refresh',
+      settingSensitivity: 'Gesture sensitivity',
+      sensLow: 'Low (prevent accidents)',
+      sensMedium: 'Medium',
+      sensHigh: 'High (light gesture)',
+      fullReloadBtn: 'Full Page Reload',
+      close: 'Close',
+      dragHint: 'Click or drag down to refresh',
+    },
+  };
+
+  function detectLang() {
+    try {
+      const lang = (pageWindow.navigator && pageWindow.navigator.language) || 'ja';
+      return lang.toLowerCase().startsWith('ja') ? 'ja' : 'en';
+    } catch {
+      return 'ja';
+    }
+  }
+
+  const t = I18N[detectLang()];
+
+  function sanitizeSettings(raw) {
+    const merged = Object.assign({}, DEFAULT_SETTINGS);
+    if (!raw || typeof raw !== 'object') return merged;
+    if (typeof raw.enabled === 'boolean') merged.enabled = raw.enabled;
+    if (raw.refreshMode === 'smart' || raw.refreshMode === 'reload') {
+      merged.refreshMode = raw.refreshMode;
+    }
+    if (typeof raw.pauseNoteUpdated === 'boolean') {
+      merged.pauseNoteUpdated = raw.pauseNoteUpdated;
+    }
+    if (typeof raw.showPendingCount === 'boolean') {
+      merged.showPendingCount = raw.showPendingCount;
+    }
+    if (typeof raw.showFloatingBar === 'boolean') {
+      merged.showFloatingBar = raw.showFloatingBar;
+    }
+    if (typeof raw.enableTouchPull === 'boolean') {
+      merged.enableTouchPull = raw.enableTouchPull;
+    }
+    if (typeof raw.enableWheelReload === 'boolean') {
+      merged.enableWheelReload = raw.enableWheelReload;
+    }
+    if (raw.sensitivity === 'low' || raw.sensitivity === 'medium' || raw.sensitivity === 'high') {
+      merged.sensitivity = raw.sensitivity;
+    }
+    return merged;
+  }
+
+  function loadSettings() {
+    try {
+      const raw = pageWindow.localStorage && pageWindow.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return sanitizeSettings(null);
+      return sanitizeSettings(JSON.parse(raw));
+    } catch {
+      return sanitizeSettings(null);
+    }
+  }
+
+  function saveSettings(next) {
+    try {
+      if (pageWindow.localStorage) {
+        pageWindow.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      }
+    } catch {
+      // Ignore storage quota or private mode errors
+    }
+  }
+
+  let settings = loadSettings();
+
+  function getThresholds() {
+    return SENSITIVITY_THRESHOLDS[settings.sensitivity] || SENSITIVITY_THRESHOLDS.medium;
+  }
+
+  // =========================================================================
+  // 1. WebSocket /streaming Interceptor
+  // =========================================================================
+
+  const activeSockets = new Set();
+  const NativeWebSocket = pageWindow.WebSocket;
+
+  function isStreamingUrl(url) {
+    try {
+      const str = String(url);
+      return /^wss?:\/\/[^/]+\/streaming(\?|$)/i.test(str) || /\/streaming(\?|$)/i.test(str);
+    } catch {
+      return false;
+    }
+  }
+
+  function safeJsonParse(data) {
+    if (typeof data !== 'string') return null;
+    if (data.length === 0 || (data[0] !== '{' && data[0] !== '[')) return null;
+    try {
+      return JSON.parse(data);
+    } catch {
+      return null;
+    }
+  }
+
+  function shouldHoldMessage(parsed, channelMap, currentSettings) {
+    if (!currentSettings.enabled || !parsed || typeof parsed !== 'object') {
+      return { hold: false, channelId: null };
+    }
+
+    if (parsed.type === 'channel' && parsed.body && typeof parsed.body === 'object') {
+      const channelId = parsed.body.id != null ? String(parsed.body.id) : null;
+      const channelName = channelId ? channelMap.get(channelId) : null;
+      if (channelName && TIMELINE_CHANNELS.has(channelName) && parsed.body.type === 'note') {
+        return { hold: true, channelId };
+      }
+    }
+
+    if (currentSettings.pauseNoteUpdated && parsed.type === 'noteUpdated') {
+      return { hold: true, channelId: '__broadcast__' };
+    }
+
+    return { hold: false, channelId: null };
+  }
+
+  function getTotalPendingCount() {
+    let total = 0;
+    for (const sock of activeSockets) {
+      total += sock._mmrBuffer.length;
+    }
+    return total;
+  }
+
+  function hasAnyOverflow() {
+    for (const sock of activeSockets) {
+      if (sock._mmrOverflowed) return true;
+    }
+    return false;
+  }
+
+  if (typeof NativeWebSocket === 'function') {
+    class MisskeyManualWebSocket extends NativeWebSocket {
+      constructor(url, protocols) {
+        if (protocols !== undefined) {
+          super(url, protocols);
+        } else {
+          super(url);
+        }
+
+        this._mmrIsStreaming = isStreamingUrl(url);
+        this._mmrChannelMap = new Map();
+        this._mmrBuffer = [];
+        this._mmrOverflowed = false;
+        this._mmrListeners = [];
+        this._mmrOnMessage = null;
+
+        if (!this._mmrIsStreaming) {
+          return;
+        }
+
+        activeSockets.add(this);
+
+        super.addEventListener('message', (event) => {
+          const parsed = safeJsonParse(event.data);
+          const decision = shouldHoldMessage(parsed, this._mmrChannelMap, settings);
+          if (decision.hold) {
+            if (this._mmrBuffer.length >= MAX_BUFFER_SIZE) {
+              this._mmrOverflowed = true;
+              this._mmrBuffer.shift();
+            }
+            this._mmrBuffer.push({
+              channelId: decision.channelId,
+              event,
+            });
+            notifyStateChanged();
+            return;
+          }
+          this._mmrDispatchMessage(event);
+        });
+
+        super.addEventListener('close', () => {
+          activeSockets.delete(this);
+          this._mmrBuffer = [];
+          this._mmrOverflowed = false;
+          notifyStateChanged();
+        });
+      }
+
+      send(data) {
+        if (this._mmrIsStreaming) {
+          const parsed = safeJsonParse(data);
+          if (parsed && parsed.body && typeof parsed.body === 'object') {
+            if (parsed.type === 'connect' && parsed.body.id != null && parsed.body.channel) {
+              this._mmrChannelMap.set(String(parsed.body.id), String(parsed.body.channel));
+            } else if (parsed.type === 'disconnect' && parsed.body.id != null) {
+              const id = String(parsed.body.id);
+              this._mmrChannelMap.delete(id);
+              const before = this._mmrBuffer.length;
+              this._mmrBuffer = this._mmrBuffer.filter((item) => item.channelId !== id);
+              if (this._mmrBuffer.length !== before) {
+                notifyStateChanged();
+              }
+            }
+          }
+        }
+        return super.send(data);
+      }
+
+      addEventListener(type, listener, options) {
+        if (this._mmrIsStreaming && type === 'message' && listener) {
+          const exists = this._mmrListeners.some((entry) => entry.listener === listener);
+          if (!exists) {
+            const once = Boolean(options && typeof options === 'object' && options.once);
+            this._mmrListeners.push({ listener, once });
+          }
+          return;
+        }
+        return super.addEventListener(type, listener, options);
+      }
+
+      removeEventListener(type, listener, options) {
+        if (this._mmrIsStreaming && type === 'message' && listener) {
+          this._mmrListeners = this._mmrListeners.filter((entry) => entry.listener !== listener);
+          return;
+        }
+        return super.removeEventListener(type, listener, options);
+      }
+
+      get onmessage() {
+        if (this._mmrIsStreaming) {
+          return this._mmrOnMessage;
+        }
+        return super.onmessage;
+      }
+
+      set onmessage(fn) {
+        if (this._mmrIsStreaming) {
+          this._mmrOnMessage = typeof fn === 'function' ? fn : null;
+          return;
+        }
+        super.onmessage = fn;
+      }
+
+      _mmrDispatchMessage(event) {
+        if (typeof this._mmrOnMessage === 'function') {
+          try {
+            this._mmrOnMessage.call(this, event);
+          } catch (err) {
+            if (pageWindow.console && pageWindow.console.error) {
+              pageWindow.console.error('[MisskeyManualReload] onmessage error:', err);
+            }
+          }
+        }
+
+        const snapshot = this._mmrListeners.slice();
+        for (const entry of snapshot) {
+          if (entry.once) {
+            this._mmrListeners = this._mmrListeners.filter((item) => item !== entry);
+          }
+          try {
+            if (typeof entry.listener === 'function') {
+              entry.listener.call(this, event);
+            } else if (entry.listener && typeof entry.listener.handleEvent === 'function') {
+              entry.listener.handleEvent(event);
+            }
+          } catch (err) {
+            if (pageWindow.console && pageWindow.console.error) {
+              pageWindow.console.error('[MisskeyManualReload] listener error:', err);
+            }
+          }
+        }
+      }
+
+      _mmrFlush() {
+        const queued = this._mmrBuffer.splice(0, this._mmrBuffer.length);
+        const overflowed = this._mmrOverflowed;
+        this._mmrOverflowed = false;
+        for (const item of queued) {
+          this._mmrDispatchMessage(item.event);
+        }
+        return { flushedCount: queued.length, overflowed };
+      }
+    }
+
+    try {
+      pageWindow.WebSocket = MisskeyManualWebSocket;
+    } catch {
+      Object.defineProperty(pageWindow, 'WebSocket', {
+        value: MisskeyManualWebSocket,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+
+  // =========================================================================
+  // 2. Refresh & Settings Controller
+  // =========================================================================
+
+  let lastEmptyRefreshAt = 0;
+  let toastTimer = null;
+
+  function flushAllBuffers() {
+    let totalFlushed = 0;
+    let anyOverflow = false;
+    for (const sock of activeSockets) {
+      const res = sock._mmrFlush();
+      totalFlushed += res.flushedCount;
+      if (res.overflowed) anyOverflow = true;
+    }
+    notifyStateChanged();
+    return { totalFlushed, anyOverflow };
+  }
+
+  function triggerRefresh(options) {
+    const forceFullReload = Boolean(options && options.forceFullReload);
+
+    if (forceFullReload || settings.refreshMode === 'reload' || activeSockets.size === 0 || hasAnyOverflow()) {
+      showToast(t.reloading);
+      if (pageWindow.location && typeof pageWindow.location.reload === 'function') {
+        pageWindow.location.reload();
+      }
+      return { action: 'reload', flushedCount: 0 };
+    }
+
+    const { totalFlushed } = flushAllBuffers();
+    if (totalFlushed > 0) {
+      lastEmptyRefreshAt = 0;
+      showToast(t.loadedNotes(totalFlushed));
+      return { action: 'flush', flushedCount: totalFlushed };
+    }
+
+    const now = Date.now();
+    if (now - lastEmptyRefreshAt < 4000) {
+      lastEmptyRefreshAt = 0;
+      showToast(t.reloading);
+      if (pageWindow.location && typeof pageWindow.location.reload === 'function') {
+        pageWindow.location.reload();
+      }
+      return { action: 'reload', flushedCount: 0 };
+    }
+
+    lastEmptyRefreshAt = now;
+    showToast(t.noNewNotes);
+    return { action: 'noop', flushedCount: 0 };
+  }
+
+  function updateSettings(partial) {
+    const wasEnabled = settings.enabled;
+    settings = sanitizeSettings(Object.assign({}, settings, partial));
+    saveSettings(settings);
+
+    // If user turned manual mode OFF, flush buffered notes immediately so timeline catches up
+    if (wasEnabled && !settings.enabled) {
+      flushAllBuffers();
+    }
+
+    notifyStateChanged();
+    return Object.assign({}, settings);
+  }
+
+  // =========================================================================
+  // 3. Calm, Accessible Shadow-DOM UI
+  // =========================================================================
+
+  const ui = {
+    mounted: false,
+    shadow: null,
+    bar: null,
+    statusBtn: null,
+    refreshBtn: null,
+    settingsBtn: null,
+    panel: null,
+    pullBanner: null,
+    pullText: null,
+    pullFill: null,
+    toast: null,
+    liveRegion: null,
+    settingsOpen: false,
+  };
+
+  function showToast(message) {
+    if (!ui.mounted || !ui.toast) return;
+    ui.toast.textContent = message;
+    ui.toast.dataset.visible = 'true';
+    if (ui.liveRegion) {
+      ui.liveRegion.textContent = message;
+    }
+    if (toastTimer) {
+      pageWindow.clearTimeout(toastTimer);
+    }
+    toastTimer = pageWindow.setTimeout(() => {
+      if (ui.toast) {
+        ui.toast.dataset.visible = 'false';
+      }
+    }, 2800);
+  }
+
+  function setPullIndicator(visible, progress, label) {
+    if (!ui.mounted || !ui.pullBanner) return;
+    ui.pullBanner.dataset.visible = visible ? 'true' : 'false';
+    if (visible) {
+      const clamped = Math.max(0, Math.min(1, progress));
+      ui.pullText.textContent = label;
+      ui.pullFill.style.transform = `scaleX(${clamped.toFixed(3)})`;
+      ui.pullBanner.dataset.ready = clamped >= 1 ? 'true' : 'false';
+    }
+  }
+
+  function renderUI() {
+    if (!ui.mounted) return;
+    const pending = getTotalPendingCount();
+
+    ui.bar.style.display = settings.showFloatingBar ? 'inline-flex' : 'none';
+    ui.bar.dataset.enabled = settings.enabled ? 'true' : 'false';
+
+    const statusLabel = settings.enabled ? t.paused : t.live;
+    const countSuffix =
+      settings.enabled && settings.showPendingCount && pending > 0
+        ? ` ${t.pendingCount(pending)}`
+        : '';
+    ui.statusBtn.textContent = `${settings.enabled ? '⏸' : '▶'} ${statusLabel}${countSuffix}`;
+    ui.statusBtn.setAttribute('aria-pressed', settings.enabled ? 'true' : 'false');
+
+    ui.refreshBtn.textContent = `↻ ${t.reloadNow}`;
+    ui.refreshBtn.title = t.dragHint;
+
+    if (ui.panel) {
+      syncSettingsForm();
+    }
+  }
+
+  function syncSettingsForm() {
+    if (!ui.shadow) return;
+    const setChecked = (id, val) => {
+      const el = ui.shadow.getElementById(id);
+      if (el) el.checked = Boolean(val);
+    };
+    const setValue = (id, val) => {
+      const el = ui.shadow.getElementById(id);
+      if (el) el.value = String(val);
+    };
+
+    setChecked('mmr-enabled', settings.enabled);
+    setValue('mmr-mode', settings.refreshMode);
+    setChecked('mmr-pause-reactions', settings.pauseNoteUpdated);
+    setChecked('mmr-show-count', settings.showPendingCount);
+    setChecked('mmr-show-bar', settings.showFloatingBar);
+    setChecked('mmr-touch-pull', settings.enableTouchPull);
+    setChecked('mmr-wheel-reload', settings.enableWheelReload);
+    setValue('mmr-sensitivity', settings.sensitivity);
+  }
+
+  function toggleSettingsPanel(force) {
+    if (!ui.mounted || !ui.panel) return;
+    ui.settingsOpen = typeof force === 'boolean' ? force : !ui.settingsOpen;
+    ui.panel.dataset.open = ui.settingsOpen ? 'true' : 'false';
+    ui.settingsBtn.setAttribute('aria-expanded', ui.settingsOpen ? 'true' : 'false');
+    if (ui.settingsOpen) {
+      syncSettingsForm();
+    }
+  }
+
+  function mountUI() {
+    const doc = pageWindow.document;
+    if (!doc || !doc.body || ui.mounted) return;
+
+    const host = doc.createElement('div');
+    host.id = 'misskey-manual-reload-root';
+    host.style.cssText = 'all: initial; position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: 2147483640;';
+    doc.body.appendChild(host);
+
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <style>
+        :host {
+          --mmr-bg: var(--panel, rgba(28, 30, 36, 0.92));
+          --mmr-fg: var(--fg, #e9edf2);
+          --mmr-accent: var(--accent, #86b300);
+          --mmr-border: var(--divider, rgba(140, 150, 165, 0.28));
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+          font-size: 13px;
+          line-height: 1.4;
+          color: var(--mmr-fg);
+        }
+        * { box-sizing: border-box; }
+        .mmr-sr {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip: rect(0, 0, 0, 0);
+          white-space: nowrap;
+        }
+        .mmr-pull-banner {
+          position: fixed;
+          top: 10px;
+          left: 50%;
+          transform: translateX(-50%) translateY(-16px);
+          opacity: 0;
+          pointer-events: none;
+          background: var(--mmr-bg);
+          color: var(--mmr-fg);
+          border: 1px solid var(--mmr-border);
+          border-radius: 999px;
+          padding: 8px 16px 10px;
+          min-width: 200px;
+          text-align: center;
+          box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+          backdrop-filter: blur(8px);
+          transition: opacity 0.14s ease, transform 0.14s ease;
+          z-index: 2147483645;
+        }
+        .mmr-pull-banner[data-visible="true"] {
+          opacity: 1;
+          transform: translateX(-50%) translateY(0);
+        }
+        .mmr-pull-banner[data-ready="true"] {
+          border-color: var(--mmr-accent);
+        }
+        .mmr-pull-text {
+          font-weight: 600;
+          font-size: 13px;
+          margin-bottom: 5px;
+        }
+        .mmr-pull-track {
+          height: 4px;
+          width: 100%;
+          background: var(--mmr-border);
+          border-radius: 999px;
+          overflow: hidden;
+        }
+        .mmr-pull-fill {
+          height: 100%;
+          width: 100%;
+          background: var(--mmr-accent);
+          transform-origin: left center;
+          transform: scaleX(0);
+        }
+        .mmr-bar {
+          position: fixed;
+          bottom: max(14px, env(safe-area-inset-bottom, 14px));
+          right: 14px;
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 4px;
+          background: var(--mmr-bg);
+          color: var(--mmr-fg);
+          border: 1px solid var(--mmr-border);
+          border-radius: 999px;
+          box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+          backdrop-filter: blur(8px);
+          user-select: none;
+          -webkit-user-select: none;
+          touch-action: none;
+          z-index: 2147483642;
+        }
+        .mmr-bar[data-enabled="true"] {
+          border-color: var(--mmr-accent);
+        }
+        .mmr-btn {
+          appearance: none;
+          border: none;
+          background: transparent;
+          color: var(--mmr-fg);
+          font: inherit;
+          font-weight: 600;
+          padding: 7px 11px;
+          min-height: 36px;
+          border-radius: 999px;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          white-space: nowrap;
+        }
+        .mmr-btn:hover {
+          background: rgba(128, 128, 128, 0.16);
+        }
+        .mmr-btn:focus-visible {
+          outline: 2px solid var(--mmr-accent);
+          outline-offset: 1px;
+        }
+        .mmr-btn-refresh {
+          background: rgba(134, 179, 0, 0.16);
+          cursor: grab;
+        }
+        .mmr-btn-refresh:active {
+          cursor: grabbing;
+        }
+        .mmr-toast {
+          position: fixed;
+          bottom: calc(max(14px, env(safe-area-inset-bottom, 14px)) + 54px);
+          right: 14px;
+          background: var(--mmr-bg);
+          color: var(--mmr-fg);
+          border: 1px solid var(--mmr-border);
+          border-radius: 10px;
+          padding: 8px 14px;
+          font-size: 13px;
+          box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+          opacity: 0;
+          pointer-events: none;
+          transition: opacity 0.15s ease;
+          z-index: 2147483644;
+        }
+        .mmr-toast[data-visible="true"] {
+          opacity: 1;
+        }
+        .mmr-panel {
+          position: fixed;
+          bottom: calc(max(14px, env(safe-area-inset-bottom, 14px)) + 54px);
+          right: 14px;
+          width: min(320px, calc(100vw - 28px));
+          max-height: 75vh;
+          overflow-y: auto;
+          background: var(--mmr-bg);
+          color: var(--mmr-fg);
+          border: 1px solid var(--mmr-border);
+          border-radius: 14px;
+          padding: 14px 16px;
+          box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
+          backdrop-filter: blur(10px);
+          display: none;
+          z-index: 2147483646;
+        }
+        .mmr-panel[data-open="true"] {
+          display: block;
+        }
+        .mmr-panel-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          margin-bottom: 10px;
+          padding-bottom: 8px;
+          border-bottom: 1px solid var(--mmr-border);
+          font-weight: 700;
+          font-size: 14px;
+        }
+        .mmr-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 7px 0;
+        }
+        .mmr-row label {
+          flex: 1;
+          cursor: pointer;
+        }
+        .mmr-row input[type="checkbox"] {
+          width: 18px;
+          height: 18px;
+          accent-color: var(--mmr-accent);
+          cursor: pointer;
+        }
+        .mmr-row-col {
+          display: flex;
+          flex-direction: column;
+          gap: 5px;
+          padding: 7px 0;
+        }
+        .mmr-row-col select {
+          width: 100%;
+          padding: 7px 9px;
+          border-radius: 8px;
+          border: 1px solid var(--mmr-border);
+          background: var(--mmr-bg);
+          color: var(--mmr-fg);
+          font: inherit;
+        }
+        .mmr-actions {
+          margin-top: 10px;
+          padding-top: 10px;
+          border-top: 1px solid var(--mmr-border);
+          display: flex;
+          justify-content: space-between;
+          gap: 8px;
+        }
+        .mmr-action-btn {
+          flex: 1;
+          padding: 8px 10px;
+          border-radius: 8px;
+          border: 1px solid var(--mmr-border);
+          background: transparent;
+          color: var(--mmr-fg);
+          font: inherit;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .mmr-action-btn:hover {
+          background: rgba(128, 128, 128, 0.16);
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .mmr-pull-banner, .mmr-toast {
+            transition: none;
+          }
+        }
+      </style>
+
+      <div class="mmr-sr" aria-live="polite" id="mmr-live"></div>
+
+      <div class="mmr-pull-banner" id="mmr-pull-banner" data-visible="false" data-ready="false" aria-hidden="true">
+        <div class="mmr-pull-text" id="mmr-pull-text"></div>
+        <div class="mmr-pull-track"><div class="mmr-pull-fill" id="mmr-pull-fill"></div></div>
+      </div>
+
+      <div class="mmr-toast" id="mmr-toast" data-visible="false" role="status"></div>
+
+      <div class="mmr-bar" id="mmr-bar" data-enabled="true" role="region" aria-label="Misskey Manual Reload">
+        <button type="button" class="mmr-btn" id="mmr-status-btn"></button>
+        <button type="button" class="mmr-btn mmr-btn-refresh" id="mmr-refresh-btn"></button>
+        <button type="button" class="mmr-btn" id="mmr-settings-btn" aria-expanded="false" aria-label="${t.settings}">⚙</button>
+      </div>
+
+      <div class="mmr-panel" id="mmr-panel" data-open="false" role="dialog" aria-label="${t.settings}">
+        <div class="mmr-panel-head">
+          <span>Misskey Manual Reload</span>
+          <button type="button" class="mmr-btn" id="mmr-close-btn" aria-label="${t.close}">✕</button>
+        </div>
+        <div class="mmr-row">
+          <label for="mmr-enabled">${t.settingEnabled}</label>
+          <input type="checkbox" id="mmr-enabled" />
+        </div>
+        <div class="mmr-row-col">
+          <label for="mmr-mode">${t.settingMode}</label>
+          <select id="mmr-mode">
+            <option value="smart">${t.modeSmart}</option>
+            <option value="reload">${t.modeReload}</option>
+          </select>
+        </div>
+        <div class="mmr-row">
+          <label for="mmr-pause-reactions">${t.settingPauseReactions}</label>
+          <input type="checkbox" id="mmr-pause-reactions" />
+        </div>
+        <div class="mmr-row">
+          <label for="mmr-show-count">${t.settingShowCount}</label>
+          <input type="checkbox" id="mmr-show-count" />
+        </div>
+        <div class="mmr-row">
+          <label for="mmr-show-bar">${t.settingShowBar}</label>
+          <input type="checkbox" id="mmr-show-bar" />
+        </div>
+        <div class="mmr-row">
+          <label for="mmr-touch-pull">${t.settingTouchPull}</label>
+          <input type="checkbox" id="mmr-touch-pull" />
+        </div>
+        <div class="mmr-row">
+          <label for="mmr-wheel-reload">${t.settingWheelReload}</label>
+          <input type="checkbox" id="mmr-wheel-reload" />
+        </div>
+        <div class="mmr-row-col">
+          <label for="mmr-sensitivity">${t.settingSensitivity}</label>
+          <select id="mmr-sensitivity">
+            <option value="low">${t.sensLow}</option>
+            <option value="medium">${t.sensMedium}</option>
+            <option value="high">${t.sensHigh}</option>
+          </select>
+        </div>
+        <div class="mmr-actions">
+          <button type="button" class="mmr-action-btn" id="mmr-full-reload-btn">${t.fullReloadBtn}</button>
+        </div>
+      </div>
+    `;
+
+    ui.shadow = shadow;
+    ui.bar = shadow.getElementById('mmr-bar');
+    ui.statusBtn = shadow.getElementById('mmr-status-btn');
+    ui.refreshBtn = shadow.getElementById('mmr-refresh-btn');
+    ui.settingsBtn = shadow.getElementById('mmr-settings-btn');
+    ui.panel = shadow.getElementById('mmr-panel');
+    ui.pullBanner = shadow.getElementById('mmr-pull-banner');
+    ui.pullText = shadow.getElementById('mmr-pull-text');
+    ui.pullFill = shadow.getElementById('mmr-pull-fill');
+    ui.toast = shadow.getElementById('mmr-toast');
+    ui.liveRegion = shadow.getElementById('mmr-live');
+    ui.mounted = true;
+
+    ui.statusBtn.addEventListener('click', () => {
+      updateSettings({ enabled: !settings.enabled });
+    });
+
+    // Click or drag downward on the refresh button to trigger refresh
+    let btnDragStartY = null;
+    let btnDragged = false;
+    ui.refreshBtn.addEventListener('pointerdown', (e) => {
+      btnDragStartY = e.clientY;
+      btnDragged = false;
+      if (ui.refreshBtn.setPointerCapture && e.pointerId != null) {
+        try { ui.refreshBtn.setPointerCapture(e.pointerId); } catch {}
+      }
+    });
+    ui.refreshBtn.addEventListener('pointermove', (e) => {
+      if (btnDragStartY === null) return;
+      const dy = e.clientY - btnDragStartY;
+      if (dy > 10) {
+        btnDragged = true;
+        const progress = Math.min(1, dy / 48);
+        setPullIndicator(true, progress, progress >= 1 ? t.releaseToRefresh : t.pullToRefresh);
+      }
+    });
+    const finishBtnDrag = (e) => {
+      if (btnDragStartY === null) return;
+      const dy = e.clientY - btnDragStartY;
+      btnDragStartY = null;
+      setPullIndicator(false, 0, '');
+      if (btnDragged) {
+        if (dy >= 48) {
+          triggerRefresh();
+        }
+      } else {
+        triggerRefresh();
+      }
+    };
+    ui.refreshBtn.addEventListener('pointerup', finishBtnDrag);
+    ui.refreshBtn.addEventListener('pointercancel', () => {
+      btnDragStartY = null;
+      setPullIndicator(false, 0, '');
+    });
+
+    ui.settingsBtn.addEventListener('click', () => toggleSettingsPanel());
+    shadow.getElementById('mmr-close-btn').addEventListener('click', () => toggleSettingsPanel(false));
+    shadow.getElementById('mmr-full-reload-btn').addEventListener('click', () => {
+      toggleSettingsPanel(false);
+      triggerRefresh({ forceFullReload: true });
+    });
+
+    const bindCheckbox = (id, key) => {
+      const el = shadow.getElementById(id);
+      if (!el) return;
+      el.addEventListener('change', () => updateSettings({ [key]: el.checked }));
+    };
+    const bindSelect = (id, key) => {
+      const el = shadow.getElementById(id);
+      if (!el) return;
+      el.addEventListener('change', () => updateSettings({ [key]: el.value }));
+    };
+
+    bindCheckbox('mmr-enabled', 'enabled');
+    bindSelect('mmr-mode', 'refreshMode');
+    bindCheckbox('mmr-pause-reactions', 'pauseNoteUpdated');
+    bindCheckbox('mmr-show-count', 'showPendingCount');
+    bindCheckbox('mmr-show-bar', 'showFloatingBar');
+    bindCheckbox('mmr-touch-pull', 'enableTouchPull');
+    bindCheckbox('mmr-wheel-reload', 'enableWheelReload');
+    bindSelect('mmr-sensitivity', 'sensitivity');
+
+    renderUI();
+  }
+
+  // =========================================================================
+  // 4. Gesture Listeners (Touch Pull / Wheel Overscroll / Keyboard)
+  // =========================================================================
+
+  function isIgnoredTarget(target) {
+    if (!target || typeof target.closest !== 'function') return false;
+    return Boolean(
+      target.closest(
+        'input, textarea, select, [contenteditable="true"], [role="dialog"], #misskey-manual-reload-root'
+      )
+    );
+  }
+
+  function findScrollContainer(target) {
+    const doc = pageWindow.document;
+    let el = target && target.nodeType === 1 ? target : null;
+    while (el && el !== doc.body && el !== doc.documentElement) {
+      try {
+        const style = pageWindow.getComputedStyle(el);
+        const overflowY = style && style.overflowY;
+        if (
+          (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
+          el.scrollHeight > el.clientHeight + 2
+        ) {
+          return el;
+        }
+      } catch {
+        break;
+      }
+      el = el.parentElement;
+    }
+    return (doc && (doc.scrollingElement || doc.documentElement)) || null;
+  }
+
+  function isAtTop(scrollEl) {
+    const elTop = scrollEl && typeof scrollEl.scrollTop === 'number' ? scrollEl.scrollTop : 0;
+    const winTop = typeof pageWindow.scrollY === 'number' ? pageWindow.scrollY : 0;
+    return elTop <= 2 && winTop <= 2;
+  }
+
+  function getPullLabel(progress, isWheel) {
+    if (progress >= 1) return t.releaseToRefresh;
+    const base = isWheel ? t.scrollToRefresh : t.pullToRefresh;
+    const pending = getTotalPendingCount();
+    if (settings.showPendingCount && pending > 0) {
+      return `${base}${t.pendingDetail(pending)}`;
+    }
+    return base;
+  }
+
+  function installGestures() {
+    if (!pageWindow.addEventListener) return;
+
+    // --- Touch Pull-to-Refresh (iOS Safari & Android Firefox) ---
+    let touchActive = false;
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchPullDist = 0;
+    let touchScrollEl = null;
+
+    pageWindow.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!settings.enableTouchPull) return;
+        if (!e.touches || e.touches.length !== 1) {
+          touchActive = false;
+          return;
+        }
+        if (isIgnoredTarget(e.target)) {
+          touchActive = false;
+          return;
+        }
+        touchScrollEl = findScrollContainer(e.target);
+        if (!isAtTop(touchScrollEl)) {
+          touchActive = false;
+          return;
+        }
+        touchActive = true;
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        touchPullDist = 0;
+      },
+      { passive: true, capture: true }
+    );
+
+    pageWindow.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!touchActive || !settings.enableTouchPull) return;
+        if (!e.touches || e.touches.length !== 1) {
+          touchActive = false;
+          setPullIndicator(false, 0, '');
+          return;
+        }
+        const dx = e.touches[0].clientX - touchStartX;
+        const dy = e.touches[0].clientY - touchStartY;
+
+        if (dy <= 0 || Math.abs(dx) > Math.abs(dy) * 0.85 || !isAtTop(touchScrollEl)) {
+          if (touchPullDist > 0) {
+            setPullIndicator(false, 0, '');
+          }
+          touchActive = false;
+          touchPullDist = 0;
+          return;
+        }
+
+        if (dy > 10) {
+          touchPullDist = dy;
+          const { touchPx } = getThresholds();
+          const progress = Math.min(1, dy / touchPx);
+          setPullIndicator(true, progress, getPullLabel(progress, false));
+
+          // In smart flush mode, prevent native browser full-page pull-to-refresh
+          // so we can smoothly flush buffered notes without a full reload.
+          if (settings.refreshMode === 'smart' && e.cancelable) {
+            e.preventDefault();
+          }
+        }
+      },
+      { passive: false, capture: true }
+    );
+
+    const endTouch = () => {
+      if (!touchActive) return;
+      const dist = touchPullDist;
+      touchActive = false;
+      touchPullDist = 0;
+      setPullIndicator(false, 0, '');
+
+      const { touchPx } = getThresholds();
+      if (dist >= touchPx) {
+        triggerRefresh();
+      }
+    };
+
+    pageWindow.addEventListener('touchend', endTouch, { passive: true, capture: true });
+    pageWindow.addEventListener('touchcancel', () => {
+      touchActive = false;
+      touchPullDist = 0;
+      setPullIndicator(false, 0, '');
+    }, { passive: true, capture: true });
+
+    // --- Wheel / Trackpad Overscroll at Top (Desktop Scroll-to-Refresh) ---
+    let wheelAccum = 0;
+    let wheelResetTimer = null;
+    let wheelCooldownUntil = 0;
+
+    pageWindow.addEventListener(
+      'wheel',
+      (e) => {
+        if (!settings.enableWheelReload) return;
+        if (isIgnoredTarget(e.target)) return;
+        const now = Date.now();
+        if (now < wheelCooldownUntil) return;
+
+        const scrollEl = findScrollContainer(e.target);
+        if (e.deltaY < 0 && isAtTop(scrollEl)) {
+          wheelAccum += Math.min(Math.abs(e.deltaY), 80);
+          const { wheelPx } = getThresholds();
+          const progress = Math.min(1, wheelAccum / wheelPx);
+          setPullIndicator(true, progress, getPullLabel(progress, true));
+
+          if (wheelResetTimer) pageWindow.clearTimeout(wheelResetTimer);
+          if (wheelAccum >= wheelPx) {
+            wheelAccum = 0;
+            wheelCooldownUntil = now + 1200;
+            setPullIndicator(false, 0, '');
+            triggerRefresh();
+            return;
+          }
+          wheelResetTimer = pageWindow.setTimeout(() => {
+            wheelAccum = 0;
+            setPullIndicator(false, 0, '');
+          }, 650);
+        } else if (e.deltaY > 0 && wheelAccum > 0) {
+          wheelAccum = 0;
+          if (wheelResetTimer) pageWindow.clearTimeout(wheelResetTimer);
+          setPullIndicator(false, 0, '');
+        }
+      },
+      { passive: true, capture: true }
+    );
+
+    // --- Keyboard Shortcut: Alt+R for manual refresh ---
+    pageWindow.addEventListener('keydown', (e) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'r' || e.key === 'R')) {
+        if (isIgnoredTarget(e.target)) return;
+        e.preventDefault();
+        triggerRefresh();
+      }
+    });
+  }
+
+  // =========================================================================
+  // 5. Extension Popup Bridge (CustomEvent) & Public API
+  // =========================================================================
+
+  function getSnapshot() {
+    return {
+      settings: Object.assign({}, settings),
+      pendingCount: getTotalPendingCount(),
+      connectedSockets: activeSockets.size,
+      overflowed: hasAnyOverflow(),
+    };
+  }
+
+  function notifyStateChanged() {
+    renderUI();
+    try {
+      if (typeof pageWindow.postMessage === 'function') {
+        pageWindow.postMessage(
+          {
+            source: BRIDGE_SOURCE_FROM_PAGE,
+            payload: getSnapshot(),
+          },
+          '*'
+        );
+      }
+    } catch {
+      // Ignore bridge postMessage issues
+    }
+  }
+
+  if (pageWindow.addEventListener) {
+    pageWindow.addEventListener('message', (event) => {
+      if (event.source !== pageWindow) return;
+      const data = event.data;
+      if (!data || data.source !== BRIDGE_SOURCE_TO_PAGE || !data.payload) return;
+      const detail = data.payload;
+      if (detail.type === 'getState') {
+        notifyStateChanged();
+      } else if (detail.type === 'updateSettings' && detail.settings) {
+        updateSettings(detail.settings);
+      } else if (detail.type === 'refresh') {
+        triggerRefresh({ forceFullReload: Boolean(detail.forceFullReload) });
+      }
+    });
+  }
+
+  // Expose debug / test API on window
+  pageWindow.__misskeyManualReload = {
+    getState: getSnapshot,
+    updateSettings,
+    triggerRefresh,
+    flushAllBuffers,
+    TIMELINE_CHANNELS,
+  };
+
+  // Boot UI and gestures when DOM is ready
+  installGestures();
+  if (pageWindow.document) {
+    if (pageWindow.document.readyState === 'loading') {
+      pageWindow.document.addEventListener('DOMContentLoaded', mountUI, { once: true });
+    } else {
+      mountUI();
+    }
+  }
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Misskey Manual Reload</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="popup">
+    <header class="header">
+      <h1>Misskey Manual Reload</h1>
+      <span id="status-badge" class="badge">...</span>
+    </header>
+
+    <div id="inactive-notice" class="notice" hidden>
+      misskey.io のタブを開いた状態で使用してください。
+    </div>
+
+    <section id="controls" class="controls" hidden>
+      <div class="action-row">
+        <button id="btn-refresh" type="button" class="btn primary">↻ 今すぐ更新</button>
+        <button id="btn-full-reload" type="button" class="btn">再読込</button>
+      </div>
+
+      <label class="row">
+        <span>リアルタイム更新を止める</span>
+        <input id="opt-enabled" type="checkbox" />
+      </label>
+
+      <label class="row-col">
+        <span>更新方法</span>
+        <select id="opt-mode">
+          <option value="smart">新着をそのまま反映（推奨）</option>
+          <option value="reload">ページ全体を再読み込み</option>
+        </select>
+      </label>
+
+      <label class="row">
+        <span>リアクション等の変化も止める</span>
+        <input id="opt-pause-reactions" type="checkbox" />
+      </label>
+
+      <label class="row">
+        <span>新着件数を表示する</span>
+        <input id="opt-show-count" type="checkbox" />
+      </label>
+
+      <label class="row">
+        <span>画面上の操作バーを表示</span>
+        <input id="opt-show-bar" type="checkbox" />
+      </label>
+
+      <label class="row">
+        <span>スワイプ（下に引く）で更新</span>
+        <input id="opt-touch-pull" type="checkbox" />
+      </label>
+
+      <label class="row">
+        <span>最上部での上スクロールで更新</span>
+        <input id="opt-wheel-reload" type="checkbox" />
+      </label>
+
+      <label class="row-col">
+        <span>ジェスチャー感度</span>
+        <select id="opt-sensitivity">
+          <option value="low">低め（誤操作防止）</option>
+          <option value="medium">標準</option>
+          <option value="high">高め（軽い操作）</option>
+        </select>
+      </label>
+    </section>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

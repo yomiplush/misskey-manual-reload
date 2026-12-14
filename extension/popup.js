@@ -1,0 +1,119 @@
+(function initPopup() {
+  'use strict';
+
+  const extApi = typeof browser !== 'undefined' ? browser : chrome;
+
+  const badge = document.getElementById('status-badge');
+  const notice = document.getElementById('inactive-notice');
+  const controls = document.getElementById('controls');
+
+  const btnRefresh = document.getElementById('btn-refresh');
+  const btnFullReload = document.getElementById('btn-full-reload');
+
+  const fields = {
+    enabled: document.getElementById('opt-enabled'),
+    refreshMode: document.getElementById('opt-mode'),
+    pauseNoteUpdated: document.getElementById('opt-pause-reactions'),
+    showPendingCount: document.getElementById('opt-show-count'),
+    showFloatingBar: document.getElementById('opt-show-bar'),
+    enableTouchPull: document.getElementById('opt-touch-pull'),
+    enableWheelReload: document.getElementById('opt-wheel-reload'),
+    sensitivity: document.getElementById('opt-sensitivity'),
+  };
+
+  let activeTabId = null;
+
+  function queryActiveTab() {
+    return new Promise((resolve) => {
+      extApi.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        resolve(tabs && tabs[0] ? tabs[0] : null);
+      });
+    });
+  }
+
+  function sendTabMessage(tabId, message) {
+    return new Promise((resolve) => {
+      try {
+        extApi.tabs.sendMessage(tabId, message, (response) => {
+          if (extApi.runtime && extApi.runtime.lastError) {
+            resolve(null);
+            return;
+          }
+          resolve(response || null);
+        });
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  function renderState(state) {
+    if (!state || !state.settings) {
+      badge.textContent = 'OFF';
+      badge.dataset.active = 'false';
+      notice.hidden = false;
+      controls.hidden = true;
+      return;
+    }
+
+    const s = state.settings;
+    notice.hidden = true;
+    controls.hidden = false;
+
+    const pendingText =
+      s.enabled && s.showPendingCount && state.pendingCount > 0
+        ? ` (+${state.pendingCount})`
+        : '';
+    badge.textContent = s.enabled ? `⏸ 手動${pendingText}` : '▶ 自動';
+    badge.dataset.active = s.enabled ? 'true' : 'false';
+
+    fields.enabled.checked = Boolean(s.enabled);
+    fields.refreshMode.value = s.refreshMode;
+    fields.pauseNoteUpdated.checked = Boolean(s.pauseNoteUpdated);
+    fields.showPendingCount.checked = Boolean(s.showPendingCount);
+    fields.showFloatingBar.checked = Boolean(s.showFloatingBar);
+    fields.enableTouchPull.checked = Boolean(s.enableTouchPull);
+    fields.enableWheelReload.checked = Boolean(s.enableWheelReload);
+    fields.sensitivity.value = s.sensitivity;
+  }
+
+  async function refreshPopupState() {
+    if (activeTabId == null) return;
+    const res = await sendTabMessage(activeTabId, { type: 'getState' });
+    renderState(res && res.ok ? res.state : null);
+  }
+
+  async function pushSetting(partial) {
+    if (activeTabId == null) return;
+    await sendTabMessage(activeTabId, { type: 'updateSettings', settings: partial });
+    await refreshPopupState();
+  }
+
+  Object.entries(fields).forEach(([key, el]) => {
+    el.addEventListener('change', () => {
+      const value = el.type === 'checkbox' ? el.checked : el.value;
+      pushSetting({ [key]: value });
+    });
+  });
+
+  btnRefresh.addEventListener('click', async () => {
+    if (activeTabId == null) return;
+    await sendTabMessage(activeTabId, { type: 'refresh', forceFullReload: false });
+    await refreshPopupState();
+  });
+
+  btnFullReload.addEventListener('click', async () => {
+    if (activeTabId == null) return;
+    await sendTabMessage(activeTabId, { type: 'refresh', forceFullReload: true });
+    window.close();
+  });
+
+  queryActiveTab().then((tab) => {
+    if (!tab || tab.id == null) {
+      renderState(null);
+      return;
+    }
+    activeTabId = tab.id;
+    refreshPopupState();
+  });
+})();
