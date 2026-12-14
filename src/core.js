@@ -482,6 +482,9 @@
     shadow: null,
     bar: null,
     statusBtn: null,
+    statusIcon: null,
+    statusText: null,
+    countBadge: null,
     refreshBtn: null,
     settingsBtn: null,
     panel: null,
@@ -546,12 +549,20 @@
     if (ui.panel) ui.panel.dataset.side = ui.barSide;
 
     const statusLabel = settings.enabled ? t.paused : t.live;
-    const countSuffix =
-      settings.enabled && settings.showPendingCount && pending > 0
-        ? ` ${t.pendingCount(pending)}`
-        : '';
-    ui.statusBtn.textContent = `${settings.enabled ? '⏸' : '▶'} ${statusLabel}${countSuffix}`;
+    const showBadge = settings.enabled && settings.showPendingCount && pending > 0;
+    const badgeText = pending > 99 ? '+99+' : t.pendingCount(pending);
+
+    if (ui.statusIcon) ui.statusIcon.textContent = settings.enabled ? '⏸' : '▶';
+    if (ui.statusText) ui.statusText.textContent = statusLabel;
+    if (ui.countBadge) {
+      ui.countBadge.textContent = showBadge ? badgeText : '';
+      ui.countBadge.hidden = !showBadge;
+    }
     ui.statusBtn.setAttribute('aria-pressed', settings.enabled ? 'true' : 'false');
+    ui.statusBtn.setAttribute(
+      'aria-label',
+      showBadge ? `${statusLabel} (${pending})` : statusLabel
+    );
 
     ui.refreshBtn.textContent = `↻ ${t.reloadNow}`;
     ui.refreshBtn.title = t.dragHint;
@@ -599,7 +610,7 @@
 
     const host = doc.createElement('div');
     host.id = 'misskey-manual-reload-root';
-    host.style.cssText = 'all: initial; position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: 2147483640;';
+    host.style.cssText = 'all: initial; position: fixed; inset: 0; pointer-events: none; z-index: 2147483640;';
     doc.body.appendChild(host);
 
     const shadow = host.attachShadow({ mode: 'open' });
@@ -676,6 +687,9 @@
           left: auto;
           display: inline-flex;
           align-items: center;
+          flex-wrap: nowrap;
+          width: max-content;
+          max-width: calc(100vw - 24px);
           gap: 4px;
           padding: 4px;
           background: var(--mmr-bg);
@@ -687,6 +701,7 @@
           user-select: none;
           -webkit-user-select: none;
           touch-action: none;
+          pointer-events: auto;
           z-index: 2147483642;
         }
         .mmr-bar[data-side="left"] {
@@ -703,14 +718,33 @@
           color: var(--mmr-fg);
           font: inherit;
           font-weight: 600;
+          line-height: 1.2;
           padding: 7px 11px;
           min-height: 36px;
+          flex: 0 0 auto;
+          min-width: 0;
           border-radius: 999px;
           cursor: pointer;
           display: inline-flex;
           align-items: center;
-          gap: 4px;
+          justify-content: center;
+          gap: 5px;
           white-space: nowrap;
+        }
+        .mmr-count {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          font-variant-numeric: tabular-nums;
+          font-size: 11px;
+          line-height: 1;
+          padding: 2px 6px;
+          border-radius: 999px;
+          background: rgba(134, 179, 0, 0.22);
+          color: var(--mmr-fg);
+        }
+        .mmr-count[hidden] {
+          display: none !important;
         }
         .mmr-btn:hover {
           background: rgba(128, 128, 128, 0.16);
@@ -766,6 +800,7 @@
           box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
           backdrop-filter: blur(10px);
           display: none;
+          pointer-events: auto;
           z-index: 2147483646;
         }
         .mmr-panel[data-side="left"] {
@@ -839,6 +874,39 @@
         .mmr-action-btn:hover {
           background: rgba(128, 128, 128, 0.16);
         }
+        @media (max-width: 640px) {
+          .mmr-bar {
+            bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+            right: 12px;
+            gap: 2px;
+            padding: 3px;
+          }
+          .mmr-bar[data-side="left"] {
+            left: 12px;
+            right: auto;
+          }
+          .mmr-btn {
+            font-size: 12px;
+            padding: 6px 9px;
+            min-height: 34px;
+            gap: 4px;
+          }
+          .mmr-toast,
+          .mmr-panel {
+            bottom: calc(122px + env(safe-area-inset-bottom, 0px));
+            right: 12px;
+          }
+          .mmr-toast[data-side="left"],
+          .mmr-panel[data-side="left"] {
+            left: 12px;
+            right: auto;
+          }
+        }
+        @media (max-width: 480px) {
+          .mmr-status-text {
+            display: none;
+          }
+        }
         @media (prefers-reduced-motion: reduce) {
           .mmr-pull-banner, .mmr-toast {
             transition: none;
@@ -855,8 +923,12 @@
 
       <div class="mmr-toast" id="mmr-toast" data-visible="false" role="status"></div>
 
-      <div class="mmr-bar" id="mmr-bar" data-enabled="true" role="region" aria-label="Misskey Manual Reload">
-        <button type="button" class="mmr-btn" id="mmr-status-btn"></button>
+      <div class="mmr-bar" id="mmr-bar" data-enabled="true" data-side="right" role="region" aria-label="Misskey Manual Reload">
+        <button type="button" class="mmr-btn" id="mmr-status-btn">
+          <span class="mmr-status-icon" id="mmr-status-icon" aria-hidden="true">⏸</span>
+          <span class="mmr-status-text" id="mmr-status-text"></span>
+          <span class="mmr-count" id="mmr-count" hidden></span>
+        </button>
         <button type="button" class="mmr-btn mmr-btn-refresh" id="mmr-refresh-btn"></button>
         <button type="button" class="mmr-btn" id="mmr-settings-btn" aria-expanded="false" aria-label="${t.settings}">⚙</button>
       </div>
@@ -918,6 +990,9 @@
     ui.shadow = shadow;
     ui.bar = shadow.getElementById('mmr-bar');
     ui.statusBtn = shadow.getElementById('mmr-status-btn');
+    ui.statusIcon = shadow.getElementById('mmr-status-icon');
+    ui.statusText = shadow.getElementById('mmr-status-text');
+    ui.countBadge = shadow.getElementById('mmr-count');
     ui.refreshBtn = shadow.getElementById('mmr-refresh-btn');
     ui.settingsBtn = shadow.getElementById('mmr-settings-btn');
     ui.panel = shadow.getElementById('mmr-panel');
